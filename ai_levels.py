@@ -1,4 +1,5 @@
 """محرك المستويات: SPX وقت السوق و ES لساعات الليل، ثم يشغل المحلل."""
+import time
 from datetime import timedelta
 from statistics import median
 
@@ -6,6 +7,7 @@ import ai_bot
 
 SWING = 5  # عدد الشموع على كل جانب لتأكيد القمة أو القاع
 FRAMES = ("4H", "1H", "15M", "5M")
+RETRY_WAITS = (10, 30, 60)  # ثوان الانتظار عند ازدحام Gemini
 original_candles = ai_bot.candles
 original_data = ai_bot.market_data
 original_ask = ai_bot.ask_gemini
@@ -233,6 +235,7 @@ def build():
 
     ctx.update(
         price=price,
+        last=last,
         night=not in_session(last),
         buffer=atr(five) * 0.2,
         above=nearest([x for x in levels if x[0] > price + 1]),
@@ -263,26 +266,79 @@ def snap(value, side):
     return round(min(options, key=lambda v: abs(v - value)), 1)
 
 
+def trigger(side):
+    """مستوى الدخول = طرف أقرب تجمع مستويات، يحسبه الكود وليس الذكاء الاصطناعي."""
+    values = [v for v, _ in ctx.get(side, [])]
+    if not values:
+        return 0
+    size = ctx.get("buffer", 0) * 5  # متوسط مدى شمعة 5 دقائق
+    edge = values[0]
+    for v in values[1:]:
+        if abs(v - edge) > size or abs(v - values[0]) > size * 3:
+            break
+        edge = v
+    return round(edge, 1)
+
+
+def ask_with_retry(parts):
+    """يعيد المحاولة إذا رجع Gemini خطأ 503."""
+    for wait in RETRY_WAITS:
+        try:
+            return original_ask(parts)
+        except Exception as e:
+            if "503" not in str(e):
+                raise
+            print(f"Gemini 503, retry in {wait}s")
+            time.sleep(wait)
+    return original_ask(parts)
+
+
 def ask_gemini(parts):
-    a = original_ask(parts)
+    a = ask_with_retry(parts)
     if not ctx:
         return a
-    a["call_if"] = snap(a.get("call_if"), "above")
-    a["put_if"] = snap(a.get("put_if"), "below")
+    a["call_if"] = trigger("above") or ai_bot.number(a.get("call_if"))
+    a["put_if"] = trigger("below") or ai_bot.number(a.get("put_if"))
     d = str(a.get("decision", "")).upper()
     if d in ("CALL", "PUT"):
         ahead, behind, sign = ("above", "below", -1) if d == "CALL" else ("below", "above", 1)
         a["target1"] = snap(a.get("target1"), ahead)
         a["target2"] = snap(a.get("target2"), ahead)
         stop = snap(a.get("stop"), behind)
-        a["stop"] = stop + sign * ctx["buffer"] if stop else 0
+        a["stop"] = stop + sign * ctx.get("buffer", 0) if stop else 0
     return a
+
+
+def time_lines():
+    """وقت الشمعة المعتمدة ووقت الإرسال والفرق بينهما."""
+    start = ctx["last"]
+    end = start + timedelta(minutes=5)
+    if in_session(start):
+        end = min(end, start.replace(hour=16, minute=0, second=0))
+    now = ai_bot.now_ny()
+    seconds = max(int((now - end).total_seconds()), 0)
+    hour = timedelta(hours=1)  # شيكاغو متأخرة ساعة عن نيويورك
+    lines = [
+        f"🕯 الشمعة: {start - hour:%m-%d %H:%M} إلى {end - hour:%H:%M} شيكاغو (مغلقة)",
+        f"📤 الإرسال: {now - hour:%H:%M:%S} شيكاغو",
+        f"⏱ الفرق بعد إغلاق الشمعة: {seconds // 60} د {seconds % 60} ث",
+    ]
+    if seconds >= 360:
+        lines.append("⚠️ البيانات متأخرة أو السوق مغلق، قارن مع الشارت")
+    return lines
 
 
 def render(a, price, stamp, title):
     a["supports"], a["resistances"] = [], []
-    text = original_render(a, price, stamp, title)
-    keep = [line for line in text.split("\n") if not line.startswith(("🟩", "🟥"))]
+    lines = original_render(a, price, stamp, title).split("\n")
+    if ctx.get("last"):
+        for i, line in enumerate(lines):
+            if "شمعة" in line and "أرسل" in line:
+                lines[i:i + 1] = time_lines()
+                break
+        else:
+            lines += [""] + time_lines()
+    keep = [line for line in lines if not line.startswith(("🟩", "🟥"))]
     if ctx.get("es_error"):
         keep += ["", "⚠️ تعذر جلب ES، المستويات بدون حركة الليل"]
     elif ctx.get("night"):
