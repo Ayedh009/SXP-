@@ -8,6 +8,8 @@ import ai_bot
 SWING = 5  # عدد الشموع على كل جانب لتأكيد القمة أو القاع
 FRAMES = ("4H", "1H", "15M", "5M")
 RETRY_WAITS = (10, 30, 60)  # ثوان الانتظار عند ازدحام Gemini
+CLUSTER_GAP = 8  # أقصى مسافة بين مستويين في نفس التجمع
+CLUSTER_WIDTH = 15  # أقصى عرض للتجمع كله
 original_candles = ai_bot.candles
 original_data = ai_bot.market_data
 original_ask = ai_bot.ask_gemini
@@ -236,6 +238,7 @@ def build():
     ctx.update(
         price=price,
         last=last,
+        fetched=ai_bot.now_ny(),
         night=not in_session(last),
         buffer=atr(five) * 0.2,
         above=nearest([x for x in levels if x[0] > price + 1]),
@@ -267,14 +270,13 @@ def snap(value, side):
 
 
 def trigger(side):
-    """مستوى الدخول = طرف أقرب تجمع مستويات، يحسبه الكود وليس الذكاء الاصطناعي."""
+    """مستوى الدخول = طرف أقرب تجمع مستويات متقاربة."""
     values = [v for v, _ in ctx.get(side, [])]
     if not values:
         return 0
-    size = ctx.get("buffer", 0) * 5  # متوسط مدى شمعة 5 دقائق
     edge = values[0]
     for v in values[1:]:
-        if abs(v - edge) > size or abs(v - values[0]) > size * 3:
+        if abs(v - edge) > CLUSTER_GAP or abs(v - values[0]) > CLUSTER_WIDTH:
             break
         edge = v
     return round(edge, 1)
@@ -317,11 +319,13 @@ def time_lines():
         end = min(end, start.replace(hour=16, minute=0, second=0))
     now = ai_bot.now_ny()
     seconds = max(int((now - end).total_seconds()), 0)
+    analysis = max(int((now - ctx["fetched"]).total_seconds()), 0)
     hour = timedelta(hours=1)  # شيكاغو متأخرة ساعة عن نيويورك
     lines = [
         f"🕯 الشمعة: {start - hour:%m-%d %H:%M} إلى {end - hour:%H:%M} شيكاغو (مغلقة)",
         f"📤 الإرسال: {now - hour:%H:%M:%S} شيكاغو",
         f"⏱ الفرق بعد إغلاق الشمعة: {seconds // 60} د {seconds % 60} ث",
+        f"⏳ منها مدة التحليل: {analysis // 60} د {analysis % 60} ث",
     ]
     if seconds >= 360:
         lines.append("⚠️ البيانات متأخرة أو السوق مغلق، قارن مع الشارت")
