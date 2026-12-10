@@ -1,4 +1,5 @@
-"""محرك المستويات: يحسب الهيكل والسيولة و OB و FVG بمعادلات ثابتة ثم يشغل المحلل."""
+"""محرك المستويات: SPX وقت السوق و ES لساعات الليل، ثم يشغل المحلل."""
+from datetime import timedelta
 from statistics import median
 
 import ai_bot
@@ -13,10 +14,74 @@ cache = {}
 ctx = {}
 
 
+def in_session(t):
+    return 9 * 60 + 30 <= t.hour * 60 + t.minute < 16 * 60
+
+
+def night_rows(cash, interval):
+    """شموع ES خارج وقت السوق، بعد طرح فرق السعر بينه وبين SPX لكل يوم."""
+    minutes = {"5m": 5, "15m": 15, "60m": 60}[interval]
+    spx = {r["t"]: r["c"] for r in original_candles("%5EGSPC", "5m", "5d") if in_session(r["t"])}
+    differences = {}
+    for r in original_candles("ES%3DF", "5m", "5d"):
+        if r["t"] in spx:
+            differences.setdefault(r["t"].date(), []).append(r["c"] - spx[r["t"]])
+    basis = {day: median(values[-12:]) for day, values in differences.items()}
+    have = {r["t"] for r in cash}
+    out = []
+    for r in original_candles("ES%3DF", interval, "5d"):
+        start = r["t"]
+        end = start + timedelta(minutes=minutes)
+        opening = start.replace(hour=9, minute=30, second=0)
+        closing = start.replace(hour=16, minute=0, second=0)
+        overlaps = start.weekday() < 5 and start < closing and end > opening
+        # الفرق المعتمد هو فرق آخر جلسة انتهت قبل هذه الشمعة
+        past = [d for d in basis if d < start.date() or (d == start.date() and start >= closing)]
+        if overlaps or start in have or not past:
+            continue
+        gap = basis[max(past)]
+        out.append(dict(r, o=r["o"] - gap, h=r["h"] - gap, l=r["l"] - gap, c=r["c"] - gap, v=0))
+    return out
+
+
 def candles(symbol, interval, span):
-    rows = [r for r in original_candles(symbol, interval, span) if r["t"].hour < 16]
+    rows = original_candles(symbol, interval, span)
+    rows = [r for r in rows if interval == "1d" or r["t"].hour < 16]
+    # طلبات اليوم الواحد تخص متابعة الجلسة، فتبقى على SPX فقط
+    if symbol == "%5EGSPC" and interval != "1d" and span != "1d":
+        try:
+            rows = sorted(rows + night_rows(rows, interval), key=lambda r: r["t"])
+            ctx["es_error"] = False
+        except Exception as e:
+            print("ES error:", type(e).__name__)
+            ctx["es_error"] = True
     cache[(symbol, interval)] = rows
     return rows
+
+
+def closed_only(rows, minutes):
+    now = ai_bot.now_ny()
+    out = []
+    for r in rows:
+        end = r["t"] + timedelta(minutes=minutes)
+        if in_session(r["t"]):
+            end = min(end, r["t"].replace(hour=16, minute=0, second=0))
+        if end <= now:
+            out.append(r)
+    return out
+
+
+def to_4h(rows):
+    groups = {}
+    for r in rows:
+        clock = r["t"].hour * 60 + r["t"].minute
+        part = 0 if clock < 9 * 60 + 30 else 1 if clock < 13 * 60 + 30 else 2 if clock < 16 * 60 else 3
+        g = groups.get((r["t"].date(), part))
+        if g is None:
+            groups[(r["t"].date(), part)] = dict(r)
+        else:
+            g.update(h=max(g["h"], r["h"]), l=min(g["l"], r["l"]), c=r["c"], v=g["v"] + r["v"])
+    return list(groups.values())
 
 
 def atr(rows, n=14):
@@ -151,7 +216,9 @@ def build():
             if ahead:
                 waves.append(f"{name} {target[0]} إلى {target[1]:,.1f}")
         report.append("\n".join(lines))
-    days = [r for r in cache[(index, "1d")] if r["t"].date() < five[-1]["t"].date()]
+    last = five[-1]["t"]
+    days = [r for r in cache[(index, "1d")]
+            if r["t"].date() < last.date() or (r["t"].date() == last.date() and last.hour >= 16)]
     if days:
         levels.append((days[-1]["h"], "قمة أمس"))
         levels.append((days[-1]["l"], "قاع أمس"))
@@ -166,6 +233,7 @@ def build():
 
     ctx.update(
         price=price,
+        night=not in_session(last),
         buffer=atr(five) * 0.2,
         above=nearest([x for x in levels if x[0] > price + 1]),
         below=nearest([x for x in levels if x[0] < price - 1]),
@@ -178,6 +246,7 @@ def build():
 def market_data():
     text, five = original_data()
     if five:
+        text += "\n\nملاحظة: الشموع خارج 09:30-16:00 من عقود ES بعد تعديل فرق السعر، وحجمها غير متوفر."
         text += (
             "\n\n=== مستويات محسوبة بالكود (هي المعتمدة) ===\n" + build()
             + "\n\nاستخدم هذه المستويات فقط في الوقف والأهداف و call_if و put_if، ولا تخترع غيرها."
@@ -214,6 +283,10 @@ def render(a, price, stamp, title):
     a["supports"], a["resistances"] = [], []
     text = original_render(a, price, stamp, title)
     keep = [line for line in text.split("\n") if not line.startswith(("🟩", "🟥"))]
+    if ctx.get("es_error"):
+        keep += ["", "⚠️ تعذر جلب ES، المستويات بدون حركة الليل"]
+    elif ctx.get("night"):
+        keep += ["", "🌙 السعر من ES (معدل ليقارب SPX)، وقد يتأخر"]
     keep += ["", f"📐 الهيكل المحسوب: {ctx.get('summary', '-')}",
              f"🎯 توقع الموجة: {ctx.get('waves', '-')}", "", "🟥 مقاومات:"]
     keep += [f"{v:,.1f}  ({label})" for v, label in reversed(ctx.get("above", [])[:4])]
@@ -223,6 +296,8 @@ def render(a, price, stamp, title):
 
 
 ai_bot.candles = candles
+ai_bot.closed_only = closed_only
+ai_bot.to_4h = to_4h
 ai_bot.market_data = market_data
 ai_bot.ask_gemini = ask_gemini
 ai_bot.render = render
