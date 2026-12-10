@@ -26,7 +26,8 @@ jobs:
           key: ai-state-${{ github.run_id }}
           restore-keys: ai-state-
       - run: |
-          python -u -c "import ai_bot; ai_bot.handle_messages = lambda state: None; ai_bot.main()"
+          sed -i 's/9 \* 60 + 45/9 * 60 + 35/' ai_bot.py
+          python -u ai_levels.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AI_BOT_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
