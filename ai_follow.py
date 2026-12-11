@@ -1,16 +1,23 @@
-"""مختبر الاستراتيجيات: يختبرها على آخر 60 يوم، يعتمد الناجحة، يرسل صفقاتها ويقيمها أسبوعيا."""
+"""مختبر الاستراتيجيات: يجرب كل استراتيجية بعدة طرق، يعتمد الأفضل، ويتابع صفقاتها بالرد على رسالتها."""
 from datetime import timedelta
+
+import requests
 
 import ai_bot
 
 ai_bot.MODELS += ["gemini-3.6-flash", "gemini-3.8-flash"]
 
-MIN_TRADES = 20     # أقل عدد صفقات للحكم على الاستراتيجية
-MIN_FACTOR = 1.15   # مجموع الربح ÷ مجموع الخسارة
+MIN_AVG = 8         # أقل متوسط نقاط للصفقة حتى تعتمد
+MAX_ACTIVE = 3      # أقصى عدد استراتيجيات ترسل صفقاتها
+MIN_TRAIN = 10      # أقل عدد صفقات في فترة الاختيار
+MIN_TEST = 5        # أقل عدد صفقات في فترة التأكيد
 MIN_STOP = 5        # أقل وقف بالنقاط
 STOP_ATR = 1.5      # الوقف = 1.5 من متوسط حركة الشمعة
-REWARD = 1.5        # الهدف = 1.5 ضعف الوقف
 COST = 0.5          # خصم انزلاق لكل صفقة (نقاط)
+
+# طرق الخروج: مضاعف الهدف من الوقف، و 0 يعني وقف متحرك بدون هدف
+EXITS = {"هدف 1.5 ضعف": 1.5, "هدف ضعفين": 2, "هدف 3 أضعاف": 3, "وقف متحرك": 0}
+FILTERS = {"كل الإشارات": False, "مع الاتجاه العام": True}
 
 
 # ---------- البيانات والمؤشرات ----------
@@ -31,7 +38,7 @@ def ema(values, n):
 def prepare(rows):
     """يضيف المؤشرات لكل شمعة."""
     closes = [r["c"] for r in rows]
-    e9, e20, e21, e50 = (ema(closes, n) for n in (9, 20, 21, 50))
+    e9, e20, e21, e50, big = (ema(closes, n) for n in (9, 20, 21, 50, 240))
     atr = gain = loss = 0.0
     day, previous, today = None, None, []
     for i, r in enumerate(rows):
@@ -53,7 +60,7 @@ def prepare(rows):
         before = rows[max(i - 20, 0):i] or [r]
         r.update(
             n=len(today) - 1, prev=previous, open_day=today[0]["o"], atr=atr,
-            e9=e9[i], e20=e20[i], e21=e21[i], e50=e50[i],
+            e9=e9[i], e20=e20[i], e21=e21[i], e50=e50[i], big=big[i],
             rsi=100 - 100 / (1 + gain / loss) if loss else 100,
             top=mean + 2 * dev, bottom=mean - 2 * dev,
             hh=max(x["h"] for x in before), ll=min(x["l"] for x in before),
@@ -231,8 +238,12 @@ STRATEGIES = {
 
 # ---------- الاختبار ----------
 
-def simulate(R, signal):
-    """صفقة واحدة مفتوحة لكل استراتيجية. إذا لمس الوقف والهدف بنفس الشمعة تحسب خسارة."""
+def signals(R, signal):
+    return [0] * 60 + [signal(R, i) for i in range(60, len(R))]
+
+
+def simulate(R, S, reward, with_trend):
+    """صفقة واحدة مفتوحة. إذا لمس الوقف والهدف بنفس الشمعة تحسب بالوقف."""
     trades, t = [], None
     for i in range(60, len(R)):
         r = R[i]
@@ -240,70 +251,123 @@ def simulate(R, signal):
         if t:
             s = t["side"]
             low, high = (r["l"], r["h"]) if s > 0 else (r["h"], r["l"])
-            price = None
+            price, why = None, "time"
             if r["t"].date() != t["time"].date():
                 price = R[i - 1]["c"]
             elif (low - t["stop"]) * s <= 0:
-                price = t["stop"]
-            elif (high - t["target"]) * s >= 0:
-                price = t["target"]
+                price, why = t["stop"], "stop"
+            elif reward and (high - t["target"]) * s >= 0:
+                price, why = t["target"], "target"
             elif end >= 960:
                 price = r["c"]
             if price is None:
+                if (high - t["best"]) * s > 0:
+                    t["best"] = high
+                if not reward and (r["c"] - s * t["risk"] - t["stop"]) * s > 0:
+                    t["stop"] = r["c"] - s * t["risk"]  # يتحرك مع إغلاق الشمعة
                 continue
-            t.update(exit=price, points=(price - t["entry"]) * s - COST)
+            t.update(exit=price, why=why, points=(price - t["entry"]) * s - COST,
+                     minutes=int((r["t"] - t["time"]).total_seconds() // 60))
             t = None
-        if 575 < end <= 930:
-            s = signal(R, i)
-            if s:
-                risk = max(r["atr"] * STOP_ATR, MIN_STOP)
-                t = {"side": s, "time": r["t"], "entry": r["c"], "stop": r["c"] - s * risk,
-                     "target": r["c"] + s * risk * REWARD, "exit": None}
-                trades.append(t)
+        s = S[i]
+        if s and 575 < end <= 930 and (not with_trend or (r["c"] - r["big"]) * s > 0):
+            risk = max(r["atr"] * STOP_ATR, MIN_STOP)
+            t = {"side": s, "time": r["t"], "entry": r["c"], "risk": risk,
+                 "stop": r["c"] - s * risk, "target": r["c"] + s * risk * reward if reward else 0,
+                 "best": r["c"], "exit": None}
+            trades.append(t)
     return trades
 
 
 def stats(trades):
-    done = [t["points"] for t in trades if t["exit"] is not None]
-    won = sum(p for p in done if p > 0)
-    lost = -sum(p for p in done if p <= 0)
-    return {"n": len(done), "wins": sum(p > 0 for p in done), "points": won - lost,
-            "factor": won / lost if lost else (9.9 if won else 0)}
-
-
-def judge(trades):
-    """معتمدة إذا نجحت على كامل الفترة وبقيت موجبة في آخر ثلثها."""
     done = [t for t in trades if t["exit"] is not None]
-    s = stats(done)
-    recent = stats(done[len(done) * 2 // 3:])
-    s["ok"] = (s["n"] >= MIN_TRADES and s["points"] > 0 and s["factor"] >= MIN_FACTOR
-               and recent["points"] > 0)
-    return s
+    points = sum(t["points"] for t in done)
+
+    def average_minutes(win):
+        times = [t["minutes"] for t in done if (t["points"] > 0) == win and t["why"] != "time"]
+        return round(sum(times) / len(times)) if times else 0
+
+    return {"n": len(done), "wins": sum(t["points"] > 0 for t in done), "points": points,
+            "avg": points / len(done) if done else 0,
+            "win_time": average_minutes(True), "loss_time": average_minutes(False)}
 
 
-def rate(s):
-    return f"{s['wins'] * 100 // s['n']}%" if s["n"] else "-"
+def evaluate(R, S, before=None):
+    """يختار أفضل طريقة من أول ثلثي الأيام ثم يتأكد منها على آخر ثلث."""
+    days = sorted({r["t"].date() for r in R if before is None or r["t"].date() < before})
+    split = days[len(days) * 2 // 3]
+    best = None
+    for exit_name, reward in EXITS.items():
+        for filter_name, with_trend in FILTERS.items():
+            trades = [t for t in simulate(R, S, reward, with_trend)
+                      if before is None or t["time"].date() < before]
+            train = stats([t for t in trades if t["time"].date() < split])
+            rank = (train["n"] >= MIN_TRAIN, train["avg"])
+            if best is None or rank > best["rank"]:
+                best = {"rank": rank, "exit": exit_name, "filter": filter_name, "train": train,
+                        "test": stats([t for t in trades if t["time"].date() >= split]),
+                        "all": stats(trades)}
+    train, test = best["train"], best["test"]
+    best["ok"] = (train["n"] >= MIN_TRAIN and test["n"] >= MIN_TEST
+                  and train["avg"] >= MIN_AVG and test["avg"] >= MIN_AVG)
+    del best["rank"]
+    return best
 
 
-# ---------- التقارير ----------
+def choose(R, before=None):
+    """يقيم كل الاستراتيجيات ويرجع النتائج مع أسماء المعتمدة."""
+    found = {name: evaluate(R, signals(R, f), before) for name, f in STRATEGIES.items()}
+    good = [n for n in found if found[n]["ok"]]
+    good.sort(key=lambda n: -min(found[n]["train"]["avg"], found[n]["test"]["avg"]))
+    return found, good[:MAX_ACTIVE]
+
+
+def run(R, name, pick):
+    return simulate(R, signals(R, STRATEGIES[name]), EXITS[pick["exit"]], FILTERS[pick["filter"]])
+
+
+# ---------- الإرسال والتقارير ----------
+
+def post(text, reply=None):
+    """يرسل ويرجع رقم الرسالة لكل محادثة، ويرد على رسالة الصفقة إذا أعطي رقمها."""
+    ids = {}
+    for chat in ai_bot.CHATS:
+        body = {"chat_id": chat, "text": text}
+        if reply and chat in reply:
+            body["reply_parameters"] = {"message_id": reply[chat],
+                                        "allow_sending_without_reply": True}
+        try:
+            r = requests.post(f"{ai_bot.TG}/sendMessage", json=body, timeout=30)
+            if r.ok:
+                ids[chat] = r.json()["result"]["message_id"]
+            else:
+                print("telegram send failed", r.status_code)
+        except requests.RequestException as e:
+            print("telegram send error", type(e).__name__)
+    return ids
+
 
 def report(R, title):
     today = R[-1]["t"].date()
     monday = today - timedelta(days=today.weekday())
-    rows = []
-    for name, signal in STRATEGIES.items():
-        trades = simulate(R, signal)
-        week = stats([t for t in trades if t["time"].date() >= monday])
-        rows.append((name, judge(trades), week))
-    rows.sort(key=lambda x: (not x[1]["ok"], -x[1]["points"]))
+    found, active = choose(R)
+    names = sorted(found, key=lambda n: (n not in active,
+                                         -min(found[n]["train"]["avg"], found[n]["test"]["avg"])))
     days = len({r["t"].date() for r in R})
-    lines = [f"📊 {title}", f"اختبار آخر {days} يوم تداول على SPX (فريم 5 دقائق)", ""]
-    for name, s, w in rows:
+    lines = [f"📊 {title}", f"آخر {days} يوم تداول على SPX | شرط الاعتماد: متوسط {MIN_AVG} نقاط",
+             f"المعتمدة: {len(active)} من {len(found)}", ""]
+    for name in names:
+        p = found[name]
+        week = stats([t for t in run(R, name, p) if t["time"].date() >= monday])
+        a, b, c = p["train"], p["test"], p["all"]
         lines += [
-            f"{'✅ معتمدة' if s['ok'] else '🧪 تحت الاختبار'} | {name}",
-            f"الفترة: {s['n']} صفقة، نجاح {rate(s)}، {s['points']:+.0f} نقطة",
-            f"هذا الأسبوع: {w['n']} صفقة، {w['wins']} ربح، {w['n'] - w['wins']} خسارة، "
-            f"{w['points']:+.0f} نقطة",
+            f"{'✅ معتمدة' if name in active else '🧪 تحت الاختبار'} | {name}",
+            f"أفضل طريقة: {p['exit']}، {p['filter']}",
+            f"فترة الاختيار: {a['n']} صفقة، متوسط {a['avg']:+.1f}",
+            f"فترة التأكيد: {b['n']} صفقة، متوسط {b['avg']:+.1f}",
+            f"هذا الأسبوع: {week['n']} صفقة، {week['wins']} ربح، {week['n'] - week['wins']} خسارة، "
+            f"{week['points']:+.0f} نقطة",
+            f"متوسط المدة: للربح {c['win_time']} د | للخسارة {c['loss_time']} د",
             "",
         ]
     lines.append("النتائج محسوبة بإعادة تطبيق القواعد على الأسعار، وليست تنفيذا فعليا ولا عقود أوبشن.")
@@ -313,7 +377,7 @@ def report(R, title):
 def preview(state, title, live):
     """التشغيل اليدوي: يختبر كل الاستراتيجيات ويرسل التقرير."""
     R = load()
-    if len(R) < 200:
+    if len(R) < 500:
         raise RuntimeError("البيانات من Yahoo غير كافية")
     report(prepare(R), "تقرير الاستراتيجيات")
 
@@ -337,21 +401,53 @@ def delay(row):
     return f"🕯 شمعة {close:%H:%M} شيكاغو | ⏱ التأخير {seconds // 60} د {seconds % 60} ث"
 
 
-def entry_message(R, name, t, s):
+def entry_message(R, name, t, pick):
     call = t["side"] > 0
+    c = pick["all"]
     note = opinion(R, "CALL" if call else "PUT")
+    goal = (f"الهدف: {t['target']:,.1f} ({abs(t['target'] - t['entry']):.0f} نقطة)" if t["target"]
+            else "الهدف: مفتوح، نمشي مع الوقف المتحرك")
     lines = [
         "🟢 ادخل CALL" if call else "🔴 ادخل PUT",
         f"الدخول: {t['entry']:,.1f}",
-        f"الوقف: {t['stop']:,.1f}",
-        f"الهدف: {t['target']:,.1f}",
-        f"سجلها: {s['n']} صفقة، نجاح {rate(s)}، {s['points']:+.0f} نقطة",
+        f"الوقف: {t['stop']:,.1f} ({t['risk']:.0f} نقطة)",
+        goal,
+        f"سجلها: {c['n']} صفقة، نجاح {c['wins'] * 100 // max(c['n'], 1)}%، متوسط {c['avg']:+.1f}",
+        f"عادة: للربح {c['win_time']} د | للخسارة {c['loss_time']} د",
         delay(R[-1]),
     ]
     if note:
         lines.append(f"رأي المحلل: {note}")
     lines.append(f"🤖 {name}")
     return "\n".join(lines)
+
+
+def exit_message(R, name, t):
+    points = (t["exit"] - t["entry"]) * t["side"]
+    if t["why"] == "target":
+        head = "✅ تحقق الهدف"
+    elif t["why"] == "stop":
+        head = "✅ خرجنا بالوقف المتحرك على ربح" if points > 0 else "❌ ضرب الوقف"
+    else:
+        head = "⏰ انتهى اليوم، اخرج"
+    return (f"{head}\nمن {t['entry']:,.1f} إلى {t['exit']:,.1f} ({points:+.1f} نقطة)\n"
+            f"⏳ المدة من الإشارة: {t['minutes']} دقيقة تقريبا\n{delay(R[-1])}\n🤖 {name}")
+
+
+def progress_message(R, name, t):
+    """متابعة مرة واحدة: نصف الطريق للهدف، أو انتقال الوقف المتحرك للدخول."""
+    s = t["side"]
+    passed = int((R[-1]["t"] - t["time"]).total_seconds() // 60)
+    if t["target"]:
+        if (t["best"] - t["entry"]) * s < (t["target"] - t["entry"]) * s / 2:
+            return ""
+        head = "📍 قطع نصف الطريق للهدف"
+    else:
+        if (t["stop"] - t["entry"]) * s < 0:
+            return ""
+        head = f"📍 الوقف المتحرك صار على الدخول أو أفضل: {t['stop']:,.1f}"
+    return (f"{head}\nالسعر {R[-1]['c']:,.1f} ({(R[-1]['c'] - t['entry']) * s:+.1f} نقطة)\n"
+            f"⏳ مضى {passed} دقيقة\n🤖 {name}")
 
 
 def market_step(state):
@@ -364,35 +460,38 @@ def market_step(state):
         return
     state["slot"] = slot
     R = load()
-    if len(R) < 200 or R[-1]["t"].date() != now.date():
+    if len(R) < 500 or R[-1]["t"].date() != now.date():
         return
     prepare(R)
     today = f"{now:%Y-%m-%d}"
-    results = {name: simulate(R, signal) for name, signal in STRATEGIES.items()}
-    # الاعتماد من نتائج الأيام السابقة فقط، فلا يتغير أثناء اليوم
-    scores = {name: judge([t for t in trades if t["time"].date() < now.date()])
-              for name, trades in results.items()}
-    approved = [name for name, s in scores.items() if s["ok"]]
-    if state.get("sday") != today:
-        state.update(sday=today, sent={})
-        names = "\n".join(f"• {n}" for n in approved) or "لا توجد، لن أرسل صفقات اليوم"
-        ai_bot.send(f"📋 الاستراتيجيات المعتمدة اليوم:\n{names}")
-    sent = state["sent"]
-    for name in approved:
-        for t in results[name]:
+    if state.get("lab_day") != today:
+        # الاعتماد من الأيام السابقة فقط، فلا يتغير أثناء اليوم
+        found, active = choose(R, now.date())
+        state.update(lab_day=today, live={}, picks={n: found[n] for n in active})
+        names = "\n".join(f"• {n} ({found[n]['exit']}، {found[n]['filter']})" for n in active)
+        post("📋 الاستراتيجيات المعتمدة اليوم:\n"
+             + (names or f"لا توجد استراتيجية متوسطها {MIN_AVG} نقاط، لن أرسل صفقات اليوم"))
+    live = state["live"]
+    for name, pick in state["picks"].items():
+        for t in run(R, name, pick):
             if t["time"].date() != now.date():
                 continue
             key = f"{name} {t['time']:%H:%M}"
-            if key not in sent and t["time"] == R[-1]["t"] and t["exit"] is None:
-                ai_bot.send(entry_message(R, name, t, scores[name]))
-                sent[key] = "open"
-            elif sent.get(key) == "open" and t["exit"] is not None:
-                points = (t["exit"] - t["entry"]) * t["side"]
-                mark = "✅ ربح" if points > 0 else "❌ خسارة"
-                side = "CALL" if t["side"] > 0 else "PUT"
-                ai_bot.send(f"{mark}: اخرج من {side}\nمن {t['entry']:,.1f} إلى {t['exit']:,.1f} "
-                            f"({points:+.1f} نقطة)\n{delay(R[-1])}\n🤖 {name}")
-                sent[key] = "done"
+            sent = live.get(key)
+            if sent is None:
+                if t["time"] == R[-1]["t"] and t["exit"] is None:
+                    ids = post(entry_message(R, name, t, pick))
+                    live[key] = {"ids": ids, "half": False, "done": False}
+            elif sent["done"]:
+                continue
+            elif t["exit"] is not None:
+                post(exit_message(R, name, t), sent["ids"])
+                sent["done"] = True
+            elif not sent["half"]:
+                text = progress_message(R, name, t)
+                if text:
+                    post(text, sent["ids"])
+                    sent["half"] = True
     last = R[-1]["t"]
     if now.weekday() == 4 and last.hour == 15 and last.minute == 55 and state.get("weekly") != today:
         report(R, "تقرير نهاية الأسبوع")
