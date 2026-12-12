@@ -78,6 +78,8 @@ STATS_DIR = os.getenv("STATS_DIR", "stats")
 TRADES_CSV = os.path.join(STATS_DIR, "trades.csv")
 PRED_CSV = os.path.join(STATS_DIR, "close_predictions.csv")
 SIGMA_CSV = os.path.join(STATS_DIR, "sigma_log.csv")
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "🔵 نظام SPX الأساسي"
 LOOP_SECONDS = 45          # دورة المراقبة
 HEAVY_REFRESH = 600        # تحديث البيانات الثقيلة كل 10 دقائق
 SIGNAL_COOLDOWN_MIN = 30   # أقل فاصل بين إشارتي أوردربلوك/فجوة في نفس الاتجاه
@@ -190,7 +192,7 @@ def tg_send(text, chat=None):
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                data={"chat_id": cid, "text": text[:4000],
+                data={"chat_id": cid, "text": f"{SYSTEM_TAG}\n{text}"[:4000],
                       "disable_web_page_preview": True},
                 timeout=15,
             )

@@ -3,6 +3,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import requests
 
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "🟠 نظام Gemini للشارت"
 MODEL = "gemini-flash-latest"
 STATE_FILE = "gemini_chart.json"
 NY = ZoneInfo("America/New_York")
@@ -63,7 +65,7 @@ def gemini(prompt):
 def send(text):
     for chat in os.environ["CHAT_ID"].split(","):
         r = requests.post(f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage",
-                          data={"chat_id": chat.strip(), "text": text[:4000]}, timeout=30)
+                          data={"chat_id": chat.strip(), "text": f"{SYSTEM_TAG}\n{text}"[:4000]}, timeout=30)
         if not r.ok:
             raise RuntimeError(f"Telegram error {r.status_code}")
 

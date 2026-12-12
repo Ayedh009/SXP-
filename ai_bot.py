@@ -13,6 +13,8 @@ BOT_TOKEN = os.environ["AI_BOT_TOKEN"].strip()
 CHATS = [c.strip() for c in os.environ["AI_CHAT_ID"].split(",") if c.strip()]
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 EVERY_MINUTES = 15
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "🟣 نظام المحلل الذكي"
 MANUAL = os.environ.get("MANUAL") == "true"
 NY = ZoneInfo("America/New_York")
 TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
@@ -44,9 +46,10 @@ def save_state(state):
 
 def send(text, chat=None):
     for c in [chat] if chat else CHATS:
-        for i in range(0, len(text), 4000):
+        size = 4000 - len(SYSTEM_TAG) - 1
+        for i in range(0, len(text), size):
             try:
-                r = requests.post(f"{TG}/sendMessage", json={"chat_id": c, "text": text[i:i + 4000]}, timeout=30)
+                r = requests.post(f"{TG}/sendMessage", json={"chat_id": c, "text": f"{SYSTEM_TAG}\n{text[i:i + size]}"}, timeout=30)
                 if not r.ok:
                     print("telegram send failed", r.status_code)
             except requests.RequestException as e:

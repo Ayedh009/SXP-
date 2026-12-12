@@ -4,6 +4,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 NY = ZoneInfo("America/New_York")
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "🧪 نظام الاختبار التاريخي"
 COST = 1.0          # تكلفة مفترضة بالنقاط لكل صفقة
 RR = 1.5            # الهدف = 1.5 ضعف المخاطرة
 MIN_RISK = 3.0      # أقل مسافة للوقف بالنقاط
@@ -151,7 +153,7 @@ def send(text):
     print(text)
     for chat in os.environ["CHAT_ID"].split(","):
         r = requests.post(f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage",
-                          data={"chat_id": chat.strip(), "text": text}, timeout=30)
+                          data={"chat_id": chat.strip(), "text": f"{SYSTEM_TAG}\n{text}"}, timeout=30)
         if not r.ok:
             raise RuntimeError(f"Telegram error {r.status_code}")
 

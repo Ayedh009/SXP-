@@ -6,6 +6,8 @@ import requests
 URL = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
 STATE_FILE = "btc_state.json"
 TZ = ZoneInfo("America/Chicago")
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "🟤 نظام تجربة البتكوين"
 COST_PCT = 0.10      # تكلفة الدخول والخروج المفترضة %
 MIN_RR = 1.5
 MIN_BODY = 0.60
@@ -168,7 +170,7 @@ def send(text):
     token = os.environ["BOT_TOKEN"]
     for chat in os.environ["CHAT_ID"].split(","):
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          data={"chat_id": chat.strip(), "text": text}, timeout=30)
+                          data={"chat_id": chat.strip(), "text": f"{SYSTEM_TAG}\n{text}"}, timeout=30)
         if not r.ok:
             raise RuntimeError(f"Telegram error {r.status_code}")
 

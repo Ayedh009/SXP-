@@ -47,6 +47,8 @@ DAILY_UNTIL_HOUR = 11      # لو تأخر التشغيل يُرسل حتى ال
 REMIND_MIN = 15            # التذكير قبل الخبر بـ 15 دقيقة
 RELEASE_WINDOW_MIN = 30    # أقصى تأخر لإرسال "صدر الآن"
 RESULT_WINDOW_MIN = 90     # كم دقيقة بعد الخبر نبحث فيها عن النتيجة الفعلية
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+SYSTEM_TAG = "📰 نظام الأخبار"
 CHECK_SECONDS = 20         # فاصل الفحص في وضع التشغيل المستمر
 FEED_REFRESH = 300         # تحديث التقويم كل 5 دقائق (المصدر يحجب الطلبات الأكثر)
 FEED_REFRESH_WAIT = 150    # تحديث أسرع بعد الخبر أثناء انتظار الرقم الفعلي
@@ -150,7 +152,7 @@ def tg_send(text):
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                data={"chat_id": cid, "text": text[:4000],
+                data={"chat_id": cid, "text": f"{SYSTEM_TAG}\n{text}"[:4000],
                       "disable_web_page_preview": True},
                 timeout=15)
             if not r.ok:

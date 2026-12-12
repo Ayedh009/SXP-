@@ -6,6 +6,8 @@ import requests
 import ai_bot
 
 ai_bot.MODELS += ["gemini-3.6-flash", "gemini-3.8-flash"]
+# يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
+ai_bot.SYSTEM_TAG = "🟣 نظام مختبر الاستراتيجيات"
 
 MIN_AVG = 8         # أقل متوسط نقاط للصفقة حتى تعتمد
 MAX_ACTIVE = 3      # أقصى عدد استراتيجيات ترسل صفقاتها
@@ -332,7 +334,7 @@ def post(text, reply=None):
     """يرسل ويرجع رقم الرسالة لكل محادثة، ويرد على رسالة الصفقة إذا أعطي رقمها."""
     ids = {}
     for chat in ai_bot.CHATS:
-        body = {"chat_id": chat, "text": text}
+        body = {"chat_id": chat, "text": f"{ai_bot.SYSTEM_TAG}\n{text}"}
         if reply and chat in reply:
             body["reply_parameters"] = {"message_id": reply[chat],
                                         "allow_sending_without_reply": True}
