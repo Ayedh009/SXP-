@@ -2,6 +2,11 @@ name: AI Bot
 
 on:
   workflow_dispatch:
+    inputs:
+      auto:
+        description: "1 = تشغيل من المؤقت الخارجي (يعمل كالتشغيل التلقائي)"
+        required: false
+        default: ""
   schedule:
     - cron: "0 12 * * 1-5"
     - cron: "0 15 * * 1-5"
@@ -30,7 +35,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AI_BOT_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           AI_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.auto != '1' }}
       - uses: actions/cache/save@v4
         if: always()
         with:

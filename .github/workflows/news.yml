@@ -13,6 +13,10 @@ on:
         description: "تجربة: إرسال ملخص الأسبوع واليوم فوراً (1 = نعم)"
         required: false
         default: "0"
+      minutes:
+        description: "للمؤقت الخارجي: كم دقيقة يبقى البوت شغالاً (بحد أقصى 340)"
+        required: false
+        default: ""
 
 # تشغيلة واحدة فقط في كل مرة حتى لا تتكرر الرسائل
 concurrency:
@@ -50,7 +54,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NEWS_TEST: ${{ github.event.inputs.test == '1' && '1' || '' }}
           # مدة بقاء البوت شغالاً داخل التشغيلة (دقائق)
-          NEWS_LOOP_MINUTES: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 4 * * 1' && '130' || github.event.schedule == '30 11 * * 1-5' && '335' || '300') || '' }}
+          NEWS_LOOP_MINUTES: ${{ github.event.inputs.minutes || (github.event_name == 'schedule' && (github.event.schedule == '30 4 * * 1' && '130' || github.event.schedule == '30 11 * * 1-5' && '335' || '300') || '') }}
         run: python news_bot.py
 
       - name: Save state

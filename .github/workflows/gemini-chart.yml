@@ -9,6 +9,10 @@ on:
         description: "خطتي (اتركها فاضية لقراءة عادية)"
         required: false
         default: ""
+      auto:
+        description: "1 = تشغيل من المؤقت الخارجي (يعمل كالتشغيل التلقائي)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -32,7 +36,7 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || secrets.CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           MY_PLAN: ${{ github.event.inputs.my_plan }}
-          MANUAL: ${{ github.event_name }}
+          MANUAL: ${{ github.event.inputs.auto == '1' && 'schedule' || github.event_name }}
       - name: Save state
         run: |
           [ -f gemini_chart.json ] || exit 0
