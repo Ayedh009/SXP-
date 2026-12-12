@@ -115,8 +115,17 @@ def follow(s, c):
             s["pending"] = {"dir": d, "level": level, "goal": goal, "text": text, "time": t}
             s["watch"] = None
             s["touched"] = True
+            # لو الهدف تحقق أو الإشارة فشلت قبل ما توصلك: ما تنرسل ولا تنحسب
+            later = [x for x in c if x[0] > t]
+            hit = (cl - goal) * d >= 0 or any((x[2] >= goal) if d == 1 else (x[3] <= goal) for x in later)
+            back = any((x[4] - level) * d < 0 for x in later)
+            if hit or back:
+                s["pending"] = None
+                why = "السعر وصل الهدف" if hit else "السعر رجع وكسر مستوى الإشارة"
+                send(f"⏭️ {s['market']} | إشارة فاتت - لا تدخل\n{text}\n{why} قبل الإرسال\nشمعة {clock(t)} شيكاغو")
+                continue
             side = "CALL 🟢" if d == 1 else "PUT 🔴"
-            send(f"⚡ {s['market']} | {side}\n{text}\nشمعة {clock(t)} شيكاغو")
+            send(f"⚡ {s['market']} | {side}\n{text}\nآخر سعر {c[-1][4]:,.0f}\nشمعة {clock(t)} شيكاغو")
 
 
 def analyse(s, c, plan):

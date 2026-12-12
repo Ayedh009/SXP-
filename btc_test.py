@@ -199,8 +199,17 @@ def main():
     end = min(now, start + 7 * 86400)
     c = fetch(start - 3 * 86400, end)
     lv = build_levels(c)
-    for kind, t, d in run(c, lv, "A")[0]:
-        if t > state["last"] and t > start and d.get("time", t) > start:
+    new = [(kind, t, d) for kind, t, d in run(c, lv, "A")[0]
+           if t > state["last"] and t > start and d.get("time", t) > start]
+    closed = {d["time"]: d for kind, _, d in new if kind == "exit"}
+    missed = set()
+    for kind, t, d in new:
+        if kind == "entry" and d["time"] in closed:  # خلصت الصفقة قبل ما توصلك
+            x = closed[d["time"]]
+            missed.add(d["time"])
+            side = "CALL 🟢" if d["dir"] == 1 else "PUT 🔴"
+            send(f"⏭️ BTC | صفقة فاتت - لا تدخل ({side})\n{x['why']} قبل وصول الإشارة")
+        elif not (kind == "exit" and d["time"] in missed):
             send(fmt(kind, t, d))
     state["last"] = max(state["last"], c[-1][0] + 300)
 
