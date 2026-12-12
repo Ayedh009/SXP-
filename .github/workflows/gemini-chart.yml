@@ -1,0 +1,45 @@
+name: Gemini Chart
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      my_plan:
+        description: "خطتي (اتركها فاضية لقراءة عادية)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gemini-chart
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - run: python gemini_chart.py
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_TOKEN || secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || secrets.CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
+          MY_PLAN: ${{ github.event.inputs.my_plan }}
+          MANUAL: ${{ github.event_name }}
+      - name: Save state
+        run: |
+          [ -f gemini_chart.json ] || exit 0
+          git config user.name "chart-bot"
+          git config user.email "chart-bot@users.noreply.github.com"
+          git add gemini_chart.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chart state"
+          git pull --rebase
+          git push
