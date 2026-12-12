@@ -664,7 +664,7 @@ class Bot:
             self.ctx_sign = dict(d.get("ctx_sign", {}))
             self.preds = [_dec(p, ["t"]) for p in d.get("preds", [])]
             self.last_signal = {k: datetime.fromisoformat(v) for k, v in d["last_signal"].items()}
-            self.trades = [_dec(tr, ["from"]) for tr in d["trades"]]
+            self.trades = [_dec(tr, ["from", "tp1_t"]) for tr in d["trades"]]
             log.info("تم استرجاع حالة اليوم")
         except Exception:
             log.exception("تعذر استرجاع الحالة")
@@ -1529,6 +1529,12 @@ class Bot:
             for c in ns.c5:
                 if c.t <= tr["from"] or c.t.time() >= CLOSE:
                     continue
+                # بعد تحقق الهدف الأول لا نحسب وقف الدخول إلا على الشموع التالية لشمعته،
+                # فالشموع السابقة لها (والشمعة نفسها) نزولها كان قبل نقل الوقف.
+                if tr["tp1_hit"]:
+                    tp1_t = tr.setdefault("tp1_t", ns.c5[-1].t)
+                    if c.t < tp1_t:
+                        continue
                 was_tp1 = tr["tp1_hit"]
                 hit_sl = c.l <= tr["sl"] if long else c.h >= tr["sl"]
                 hit1 = c.h >= tr["tp1"] if long else c.l <= tr["tp1"]
@@ -1541,6 +1547,7 @@ class Bot:
                     break
                 if hit1 and not was_tp1:
                     tr["tp1_hit"] = True
+                    tr["tp1_t"] = c.t
                     self.q(f"🎯 تحقق الهدف الأول لصفقة {tag} ✅\n"
                            f"TP1: {f(tr['tp1'])} — يُنصح بنقل الوقف إلى سعر الدخول.\n"
                            + stamp(ns, c.t, "عند شمعة", full=False))
@@ -1551,7 +1558,7 @@ class Bot:
                            f"TP2: {f(tr['tp2'])} — الصفقة مكتملة.\n"
                            + stamp(ns, c.t, "عند شمعة", full=False))
                     break
-                if was_tp1 and (c.l <= tr["sl"] if long else c.h >= tr["sl"]):
+                if was_tp1 and c.t > tr["tp1_t"] and (c.l <= tr["sl"] if long else c.h >= tr["sl"]):
                     self.close_trade(tr, "TP1_BE", tr["entry"], c.t)
                     self.q(f"↩️ أُغلقت صفقة {tag} عند الدخول بعد تحقق الهدف الأول.\n"
                            + stamp(ns, c.t, "عند شمعة", full=False))

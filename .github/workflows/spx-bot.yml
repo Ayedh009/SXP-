@@ -25,7 +25,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
+      # نأخذ أحدث نسخة وقت بدء التشغيل (لا وقت جدولته) حتى لا يضيع سجل المرحلة السابقة
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -62,8 +66,13 @@ jobs:
             git config user.email "spx-bot@users.noreply.github.com"
             git add stats
             git commit -m "stats $(date -u +%F)"
-            git pull --rebase origin "${{ github.ref_name }}" || true
-            git push || true
+            # نعيد المحاولة لو سبقنا بوت آخر بالحفظ، وإذا فشلت كلها يصلك تنبيه
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
+              git rebase --abort 2>/dev/null || true
+              sleep 10
+            done
+            exit 1
           fi
 
       - name: Failure alert
@@ -77,5 +86,5 @@ jobs:
             id=$(echo "$id" | xargs)
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
               --data-urlencode "chat_id=${id}" \
-              --data-urlencode "text=⚠️ توقف بوت SPX بسبب خطأ في GitHub Actions. راجع تبويب Actions في المستودع." > /dev/null
+              --data-urlencode "text=⚠️ حدث خطأ في بوت SPX (في التشغيل أو حفظ السجل). راجع تبويب Actions في المستودع." > /dev/null
           done
