@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import requests
 
 import ask
+import sessions
 import spx_bot as s
 
 s.SYSTEM_TAG = "🌙 نظام الليل (SPX)"
@@ -20,6 +21,7 @@ STATE = "night_state.json"
 START, END = dtime(16, 40), dtime(8, 55)
 MAX_RUN = timedelta(minutes=335)
 api = s.Yahoo()
+STATS = {}          # تتحمل مرة وحدة عند التشغيل
 
 
 def in_window(now):
@@ -74,6 +76,50 @@ def snapshot():
     ns.bias1h, ns.ctx = s.htf_bias(hours), None
     ns.zones = s.find_obs(closed[-300:], ns.atr5) + s.find_fvgs(closed[-300:], ns.atr5)
     return ns
+
+
+def forecast(ns):
+    """تقدير الافتتاح = سعر العقود الآجلة الحين. والاتجاه من قراءة اللحظة."""
+    change = ns.price - ns.prev_close
+    v = ask.votes(ns)
+    up, down = sum(x > 0 for _, x in v), sum(x < 0 for _, x in v)
+    trend = "صاعد 🟢" if up >= 3 and down <= 1 else "هابط 🔴" if down >= 3 and up <= 1 else "مختلط ⚪"
+    out = [f"🔮 الافتتاح المتوقع: {ns.price:,.0f} ({change:+.0f} نقطة عن إغلاق أمس)"]
+    err = sessions.open_error(STATS, ns.now.time()) if STATS else None
+    if err:
+        out.append(f"    8 من 10 ليالي الفرق أقل من {ns.price * err[1] / 100:,.0f} نقطة")
+    out.append(f"الاتجاه اللحظي: {trend}")
+    month, dom = ns.now.month, ns.now.day
+    if month % 3 == 0 and 8 <= dom <= 22:
+        out.append("⚠️ أسبوع تبديل عقد ES، قارن الرقم بمنصتك")
+    return out
+
+
+def session_alerts(state, now):
+    """تنبيه مرة وحدة عند فتح طوكيو ولندن وقبل افتتاح أمريكا."""
+    day = sessions.trade_date(now)
+    marks = [("tokyo", "🇯🇵 فتحت طوكيو", sessions.tokyo_open(day), "asia"),
+             ("london", "🇬🇧 فتحت لندن", sessions.london_open(day), "london"),
+             ("us", "🇺🇸 قبل افتتاح أمريكا", datetime.combine(day, dtime(8, 40), s.NY), "pre")]
+    for key, title, at, part in marks:
+        tag = f"{day}-{key}"
+        if tag in state.setdefault("sent", []) or not at <= now < at + timedelta(minutes=14):
+            continue
+        ns = snapshot()
+        if not ns or ns.stale:
+            continue
+        lines = [f"{title} ({at.astimezone(s.LOCAL):%H:%M} بتوقيتك)",
+                 f"SPX تقريباً: {ns.price:,.1f} | مدى الليل {ns.day_low:,.0f} – {ns.day_high:,.0f}"]
+        lines += forecast(ns)
+        usual = sessions.session_line(STATS, part, ns.price)
+        if usual:
+            lines.append(usual)
+        if key == "london" and STATS.get("london_follows"):
+            lines.append(f"لندن تكمل اتجاه طوكيو {STATS['london_follows']:.0f}% من الليالي")
+        if key == "us" and STATS.get("day_follows"):
+            lines.append(f"النهار يكمل اتجاه الليل {STATS['day_follows']:.0f}% من الأيام")
+        s.tg_send("\n".join(lines))
+        state["sent"] = state["sent"][-20:] + [tag]
 
 
 def load():
@@ -142,18 +188,21 @@ def handle(state, message):
         done = state["trades"].pop(chat, None)
         s.tg_send("تم، وقفت المتابعة." if done else "ما عندك صفقة أتابعها.", chat)
         return
-    if not want and entered not in ("CALL", "PUT"):
+    ahead = text in ("افتتاح", "توقع", "/open")
+    if not want and not ahead and entered not in ("CALL", "PUT"):
         return
     ns = snapshot()
     if not ns:
         s.tg_send("⏸️ ما فيه بيانات كافية للعقود الآجلة الحين (ممكن السوق مقفل).", chat)
+    elif ahead:
+        s.tg_send("\n".join(forecast(ns)), chat if chat.startswith("-") else None)
     elif entered in ("CALL", "PUT"):
         if ns.stale:
             s.tg_send("⏸️ البيانات قديمة، ما أقدر أتابع صفقة الحين.", chat)
         else:
             open_trade(state, chat, entered, ns)
     else:
-        note = "🌙 الأسعار من عقود ES محولة إلى SPX (تقريبية)\n"
+        note = "\n".join(["🌙 الأسعار من عقود ES محولة إلى SPX (تقريبية)"] + forecast(ns)) + "\n\n"
         s.tg_send(note + ask.answer(ns, want, ns.now), chat if chat.startswith("-") else None)
 
 
@@ -164,7 +213,11 @@ def main():
         print("خارج وقت الليل")
         return
     until = now + (timedelta(minutes=int(test)) if test else MAX_RUN)
-    state, checked = load(), 0.0
+    state, checked, alerted = load(), 0.0, 0.0
+    try:
+        STATS.update(sessions.load())
+    except Exception as e:                      # بدون إحصائيات يكمل البوت
+        print("stats error:", type(e).__name__)
     if test:
         s.tg_send("✅ بوت الليل يعمل الآن. أرسل: تحليل")
     while datetime.now(s.NY) < until and (test or in_window(datetime.now(s.NY))):
@@ -179,6 +232,9 @@ def main():
                 ns = snapshot()
                 if ns and not ns.stale:
                     follow(state, ns)
+            if time.time() - alerted > 60:
+                alerted = time.time()
+                session_alerts(state, datetime.now(s.NY))
             save(state)
             if not r.get("ok", True):       # بوت ثاني يقرأ الرسائل بنفس الوقت
                 time.sleep(20)
