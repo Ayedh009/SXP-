@@ -20,10 +20,11 @@ def parse(text):
 
 def levels(ns):
     """المقاومات فوق السعر والدعوم تحته، الأقرب أولاً، بدون المتلاصقة."""
-    named = [("قمة اليوم", ns.day_high), ("قاع اليوم", ns.day_low), ("قمة أمس", ns.prev_high),
+    now_name = "الليل" if getattr(ns, "night", None) else "اليوم"
+    named = [(f"قمة {now_name}", ns.day_high), (f"قاع {now_name}", ns.day_low), ("قمة أمس", ns.prev_high),
              ("قاع أمس", ns.prev_low), ("إغلاق أمس", ns.prev_close), ("Pivot", ns.pivot),
              ("R1", ns.r1), ("S1", ns.s1), ("VWAP", ns.vwap), ("خط الكنترول", ns.control),
-             ("منتصف اليوم", ns.mid)]
+             (f"منتصف {now_name}", ns.mid)]
     for z in ns.zones:
         named.append((z.name, z.lo if z.lo > ns.price else z.hi))
     gap = 0.4 * ns.atr5
@@ -51,7 +52,7 @@ def votes(ns):
     def sign(x, dead=0.0):
         return 1 if x > dead else -1 if x < -dead else 0
 
-    closes = [c.c for c in ns.closed if c.t.date() == ns.day][-6:]
+    closes = [c.c for c in (getattr(ns, "night", None) or [x for x in ns.closed if x.t.date() == ns.day])][-6:]
     out = [("السعر مقابل VWAP", sign(ns.price - ns.vwap, 0.1 * ns.atr5)),
            ("خط الكنترول", sign(ns.price - ns.control, 0.1 * ns.atr5)),
            ("زخم آخر 30 دقيقة", sign(closes[-1] - closes[0], 0.5 * ns.atr5) if len(closes) > 1 else 0),
