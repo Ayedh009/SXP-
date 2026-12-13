@@ -1860,7 +1860,8 @@ class Bot:
         if not ns:
             tg_send("⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
             return
-        tg_send(ask.answer(ns, want, asked), chat)
+        # سؤالك في الخاص يوصلك ويوصل القروب، وسؤال القروب يرد في القروب
+        tg_send(ask.answer(ns, want, asked), chat if str(chat).startswith("-") else None)
         if not ns.stale:     # سجل طلباتك حتى نراجع لاحقاً
             csv_append(ASK_CSV, ["date", "time_ny", "want", "price", "votes"],
                        {"date": f"{asked:%Y-%m-%d}", "time_ny": f"{asked:%H:%M}", "want": want,
