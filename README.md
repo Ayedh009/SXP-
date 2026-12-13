@@ -23,6 +23,7 @@
 | `system_backtest.py` | نطاق VIX + مناطق محورية + تأكيد الشمعة | `stats/system_backtest.md` |
 | `flyer_backtest.py` | إشارات ✈ من مؤشر 5M Suite | `stats/flyer_backtest.md` |
 | `spx_backtest.py` | سحب السيولة، اختراق أول 5 دقايق، الارتداد مع الاتجاه | ترسل على تلقرام |
+| `public_strategies.py` | الزخم اللحظي، وشراء الإغلاق وبيع الافتتاح | `stats/public_strategies.md` |
 
 ## المجلدات
 
