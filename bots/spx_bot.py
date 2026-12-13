@@ -1877,7 +1877,7 @@ class Bot:
             with self.lock:
                 ns = self.snapshot(last_session=True)
             vix = [c.c for c in self.api._fetch(VIX_EPIC, "1d", "1mo") if c.t.date() < now.date()]
-            text = hero.answer(self.hero_hist, ns.price, vix[-1], now, ns.stale)
+            text = hero.answer(self.hero_hist, ns, vix[-1], now)
         except Exception as e:
             log.warning("هيرو: %s", e)
             text = "⏸️ تعذر الحساب الحين، أعد المحاولة بعد دقيقة."

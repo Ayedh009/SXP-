@@ -5,9 +5,12 @@
 """
 from datetime import datetime, time as dtime
 from math import sqrt
+from types import SimpleNamespace
+
+import ask
 
 WORDS = {"هيرو", "زيرو", "هيرو زيرو", "/hero"}
-OTM = [5, 10, 20, 30]
+STEPS = [0, 1, 2]                 # سترايكات XSP: الأقرب للسعر ثم أبعد بنقطة ونقطتين
 ANCHORS = {30: dtime(15, 30), 90: dtime(14, 30)}   # دقائق باقية -> وقت الشمعة
 
 
@@ -59,24 +62,56 @@ def fair(hist, price, vix_now, minutes, k):
     return v1 + w * (v2 - v1), z1 + w * (z2 - z1), min(len(short), len(long))
 
 
-def answer(hist, price, vix_now, now, stale):
+def direction(ns):
+    """القرار من نفس عوامل «تحليل» (بدون QQQ و SPY حتى يطابق الاختبار).
+    يرجع (CALL أو PUT أو None، عدد العوامل الصاعدة، الهابطة)."""
+    v = ask.votes(SimpleNamespace(price=ns.price, vwap=ns.vwap, control=ns.control, atr5=ns.atr5,
+                                  closed=ns.closed, day=ns.day, bias1h=ns.bias1h, ctx=None))
+    up, down = sum(x > 0 for _, x in v), sum(x < 0 for _, x in v)
+    side = "CALL" if up >= 3 and down <= 1 else "PUT" if down >= 3 and up <= 1 else None
+    return side, up, down
+
+
+def decision(ns):
+    side, up, down = direction(ns)
+    ups, downs = ask.levels(ns)
+    if not side:
+        return None, [f"⛔ القرار: لا تدخل — السوق مختلط (صاعد {up} / هابط {down})",
+                      f"راقب: فوق {ups[0][1] / 10:,.1f} أو تحت {downs[0][1] / 10:,.1f} (XSP)"]
+    call = side == "CALL"
+    (name, level), stop = (ups[0], downs[0][1]) if call else (downs[0], ups[0][1])
+    out = [f"{'🟢' if call else '🔴'} القرار: {side} ({up if call else down} من 4 معه)"]
+    if abs(level - ns.price) <= 1.5 * ns.atr5:       # مستوى قريب قدامك: انتظر كسره
+        out.append(f"انتظر إغلاق 5د {'فوق' if call else 'تحت'} {level / 10:,.1f} ({name})")
+    else:
+        out.append(f"الطريق مفتوح إلى {level / 10:,.1f} ({name})")
+    out.append(f"اطلع إذا أغلقت 5د {'تحت' if call else 'فوق'} {stop / 10:,.1f}")
+    return side, out
+
+
+def answer(hist, ns, vix_now, now):
     minutes = 16 * 60 - (now.hour * 60 + now.minute)
-    L = ["🎰 هيرو زيرو — SPX ينتهي اليوم", "━━━━━━━━━━━━━━"]
-    if stale:
+    L = ["🎰 هيرو زيرو — XSP ينتهي اليوم", "━━━━━━━━━━━━━━"]
+    if ns.stale:
         minutes = 60
         L.append("⏸️ السوق مغلق. مثال للتجربة على ساعة قبل الإغلاق.")
     elif minutes > 120:
         return "🎰 هيرو يشتغل آخر ساعتين: من 2:00 الظهر إلى 3:55 بتوقيت نيويورك."
     elif minutes < 5:
         return "🎰 باقي أقل من 5 دقايق، متأخر على الدخول."
-    L += [f"SPX: {price:,.0f} | باقي {minutes} دقيقة | VIX أمس: {vix_now:.1f}", ""]
-    base = int(round(price / 5) * 5)
-    days = 0
-    for k in OTM:
-        v, zero, days = fair(hist, price, vix_now, minutes, k)
-        L.append(f"بعد {k}: CALL {base + k:,} / PUT {base - k:,}\n"
-                 f"    لا تدفع أكثر من {v:.2f} | ينتهي صفر {zero:.0f}%")
-    L += ["", f"محسوب من {days} يوم مشابه. XSP: اقسم السترايك والسعر على 10.",
-          "سعر منصتك (Ask) أعلى من الحد = اترك العقد.",
-          "⚠️ أقل من الحد ما يعني إنه بيربح. أغلب هالعقود تنتهي صفر."]
+    L += [f"XSP: {ns.price / 10:,.2f} (SPX {ns.price:,.0f}) | باقي {minutes} دقيقة", ""]
+    side, lines = decision(ns)
+    L += lines
+    if side:
+        sg = 1 if side == "CALL" else -1
+        near = int(ns.price / 10 + 0.5)
+        L += ["", "السترايك | لا تدفع أكثر من | ينتهي صفر"]
+        days = 0
+        for step in STEPS:
+            strike = near + sg * step
+            v, zero, days = fair(hist, ns.price, vix_now, minutes, sg * (strike * 10 - ns.price))
+            # نقاط SPX ÷ 10 = سعر XSP، × 100 = دولار للعقد
+            L.append(f"{strike} {side} | {v * 10:,.0f}$ (سعر {v / 10:.2f}) | {zero:.0f}%")
+        L += ["", f"محسوب من {days} يوم مشابه. Ask أعلى من الحد = اترك العقد."]
+    L.append("⚠️ القرار قراءة للحظة وليس توقعاً مضموناً. ممكن تخسر المبلغ كله.")
     return "\n".join(L)
