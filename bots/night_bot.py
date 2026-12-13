@@ -58,7 +58,7 @@ def snapshot():
 
     ns = SimpleNamespace()
     ns.now, ns.night, ns.closed, ns.today = now, night, closed, night
-    ns.day, ns.last_bar, ns.price = now.date(), night[-1], night[-1].c
+    ns.day, ns.last_bar, ns.price = night[-1].t.date(), night[-1], night[-1].c
     ns.data_age = max((now - night[-1].t).total_seconds() / 60.0, 0.0)
     ns.stale = ns.data_age > 20
     ns.atr5 = s.atr(closed[-60:]) or 0.5
