@@ -2,7 +2,7 @@ name: Flyer Backtest
 
 on:
   push:
-    paths: ["flyer_backtest.py", ".github/workflows/flyer-backtest.yml"]
+    paths: ["backtests/flyer_backtest.py", ".github/workflows/flyer-backtest.yml"]
   workflow_dispatch:
 
 permissions:

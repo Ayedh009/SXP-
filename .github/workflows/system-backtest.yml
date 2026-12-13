@@ -2,7 +2,7 @@ name: System Backtest
 
 on:
   push:
-    paths: ["system_backtest.py", ".github/workflows/system-backtest.yml"]
+    paths: ["backtests/system_backtest.py", ".github/workflows/system-backtest.yml"]
   workflow_dispatch:
 
 permissions:
