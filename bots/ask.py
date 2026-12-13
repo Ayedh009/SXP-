@@ -62,12 +62,16 @@ def votes(ns):
     return out
 
 
+def stop_distance(ns):
+    return max(ns.atr5, 3.0)        # مسافة الوقف بالنقاط
+
+
 def plan(ns, side, ups, downs):
     call = side == "CALL"
     ahead, behind = (ups, downs) if call else (downs, ups)
     (n1, l1), (_, l2), (_, l3) = ahead
     bn, bl = behind[0]
-    buf = max(ns.atr5, 3.0)                              # مسافة الوقف بالنقاط
+    buf = stop_distance(ns)
     stop_break = l1 - buf if call else l1 + buf          # بعد الاختراق: رجوع خلف المستوى
     stop_bounce = bl - buf if call else bl + buf         # بعد الارتداد: كسر المستوى
     above, green = ("فوق", "خضراء") if call else ("تحت", "حمراء")
@@ -91,6 +95,31 @@ def plan(ns, side, ups, downs):
     ]
 
 
+def summary(ns, want, ups, downs):
+    """الخلاصة في آخر الرسالة: الاتجاه، الدخول، الأهداف، الوقف، مع أو ضد."""
+    v = votes(ns)
+    up, down = sum(x > 0 for _, x in v), sum(x < 0 for _, x in v)
+    trend = "CALL" if up >= 3 and down <= 1 else "PUT" if down >= 3 and up <= 1 else None
+    direction = {"CALL": "صاعد 🟢", "PUT": "هابط 🔴", None: "مختلط ⚪"}[trend]
+    out = ["📌 الخلاصة", f"الاتجاه: {direction}"]
+    if want == "BOTH" and trend is None:
+        return out + [f"الدخول: CALL فوق {ups[0][1]:,.1f} أو PUT تحت {downs[0][1]:,.1f}",
+                      f"الأهداف: CALL {ups[1][1]:,.1f} | PUT {downs[1][1]:,.1f}",
+                      "الوقف: الرجوع خلف مستوى الدخول (تفاصيله فوق)",
+                      "مع أو ضد: ⚠️ ما فيه اتجاه واضح، انتظر"]
+    side = trend if want == "BOTH" else want
+    call = side == "CALL"
+    ahead = ups if call else downs
+    buf = stop_distance(ns)
+    l1 = ahead[0][1]
+    stance = ("⚠️ مختلط، انتظر التأكيد" if trend is None
+              else "✅ مع الاتجاه" if side == trend else "⛔ ضد الاتجاه، الأفضل تنتظر")
+    return out + [f"الدخول: {side} بعد إغلاق 5د {'فوق' if call else 'تحت'} {l1:,.1f}",
+                  f"الأهداف: {ahead[1][1]:,.1f} ثم {ahead[2][1]:,.1f}",
+                  f"الوقف: {l1 - buf if call else l1 + buf:,.1f}",
+                  f"مع أو ضد: {stance}"]
+
+
 def answer(ns, want, asked):
     """asked: وقت رسالتك (نيويورك)."""
     ups, downs = levels(ns)
@@ -107,4 +136,5 @@ def answer(ns, want, asked):
     if not ns.stale:
         L.append(f"🕯 آخر شمعة {ns.last_bar.t:%H:%M} → {end:%H:%M} | عمر البيانات {ns.data_age:.1f} د")
     L.append("⚠️ مستويات للمساعدة على قرارك، مو توصية مضمونة.")
+    L += ["━━━━━━━━━━━━━━"] + summary(ns, want, ups, downs)
     return "\n".join(L)
