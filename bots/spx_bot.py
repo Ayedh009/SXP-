@@ -76,6 +76,7 @@ OB_MAX_RISK_ATR = 1.2      # أقصى مسافة للوقف عن الدخول
 OB_MIN_RISK_ATR = 0.5      # أقل مسافة للوقف عن الدخول
 
 MODEL_VER = "2"            # نسخة النظام الحالي: تُسجَّل في السجلات لفصلها عن القديم
+PRED_VER_30 = "3"          # توقع باقي 30 دقيقة: رجوع للمتوسط بدون زخم (backtests/close_forecast.py)
 
 STATE_FILE = os.getenv("STATE_FILE", "state.json")
 STATS_DIR = os.getenv("STATS_DIR", "stats")
@@ -243,6 +244,11 @@ def htf_bias(cs):
 
 def bias_text(b):
     return {1: "صاعد 🟢", -1: "هابط 🔴", 0: "محايد ⚪"}[b]
+
+
+def pred_ver(alert):
+    """نسخة معادلة توقع الإغلاق لكل تنبيه، عشان ما نخلط نتائج القديم بالجديد."""
+    return PRED_VER_30 if str(alert) == "30" else MODEL_VER
 
 
 def slope(vals):
@@ -959,7 +965,9 @@ class Bot:
         last6 = [c.c for c in ns.closed if c.t.date() == ns.now.date()][-6:]
         s = slope(last6)
         steps = max(minutes_left / 5.0, 1.0)
-        pred = ns.price + s * steps * 0.5 + 0.15 * (ns.vwap - ns.price)
+        # عند باقي 30 دقيقة الزخم كان يضر الاتجاه في الاختبار، فنعتمد على الرجوع للمتوسط فقط
+        momentum = 0.0 if minutes_left == 30 else s * steps * 0.5
+        pred = ns.price + momentum + 0.15 * (ns.vwap - ns.price)
         lim = 1.5 * ns.atr5 * math.sqrt(steps)
         pred = max(ns.price - lim, min(ns.price + lim, pred))
 
@@ -1004,7 +1012,8 @@ class Bot:
                 f"⚡ تنبيه الإغلاق — باقي {minutes_left} دقيقة",
                 "━━━━━━━━━━━━━━",
                 f"السعر الحالي: {f(ns.price)}",
-                f"الاتجاه الأخير (زخم آخر 30 دقيقة): {direction}",
+                f"الاتجاه الأخير (زخم آخر 30 دقيقة): {direction}"
+                + (" — للعلم فقط" if minutes_left == 30 else ""),
                 f"السعر مقابل VWAP: {'فوقه' if ns.price > ns.vwap else 'تحته'} ({f(ns.vwap)})",
                 f"السعر المتوقع للإغلاق: {f(pred)}  ({diff:+.2f} نقطة)",
                 f"أقرب سيولة: قمة اليوم {f(ns.day_high)} | قاع اليوم {f(ns.day_low)}",
@@ -1019,7 +1028,9 @@ class Bot:
                 "",
                 stamp(ns, ns.last_t, "آخر شمعة في البيانات"),
                 "",
-                "⚠️ هذا تقدير إحصائي مبني على الزخم والسيولة وليس توقعاً مضموناً.",
+                ("⚠️ تقدير إحصائي مبني على رجوع السعر لمتوسط اليوم، وليس توقعاً مضموناً."
+                 if minutes_left == 30 else
+                 "⚠️ هذا تقدير إحصائي مبني على الزخم والسيولة وليس توقعاً مضموناً."),
             ]
         info = {"alert": str(minutes_left), "t": ns.now, "price": ns.price,
                 "pred": pred, "side": side,
@@ -1672,7 +1683,7 @@ class Bot:
             csv_append(PRED_CSV, PRED_HEADER, [
                 ns.now.strftime("%Y-%m-%d"), p["alert"], p["t"].strftime("%H:%M"),
                 f"{p['price']:.2f}", f"{p['pred']:.2f}", p["side"], f"{final:.2f}", res,
-                MODEL_VER,
+                pred_ver(p["alert"]),
                 p.get("k_safe") if p.get("k_safe") is not None else "",
                 p.get("k_mid") if p.get("k_mid") is not None else "",
                 p.get("k_bold") if p.get("k_bold") is not None else "",
@@ -1775,8 +1786,8 @@ class Bot:
 
         # ── توقعات الإغلاق: الجديد (بالاتجاه) منفصل عن القديم ──
         if preds:
-            new_p = [p for p in preds if (p.get("ver") or "") == MODEL_VER]
-            old_p = [p for p in preds if (p.get("ver") or "") != MODEL_VER]
+            new_p = [p for p in preds if (p.get("ver") or "") == pred_ver(p.get("alert"))]
+            old_p = [p for p in preds if (p.get("ver") or "") != pred_ver(p.get("alert"))]
             if old_p:
                 osc = [p for p in old_p if p.get("result") in ("WIN", "LOSS")]
                 ook = [p for p in osc if p.get("result") == "WIN"]
