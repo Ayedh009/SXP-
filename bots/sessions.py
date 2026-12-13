@@ -67,8 +67,9 @@ def build(hourly, five):
         fives.setdefault(trade_date(c.t), {})[c.t.time()] = c
     errors = {}
     for name, at in POINTS:
-        miss = sorted(abs(pct(b[at].o, b[dtime(9, 30)].c)) for b in fives.values()
-                      if at in b and dtime(9, 30) in b)
+        near = [dtime(at.hour, at.minute + m) for m in (0, 5, 10) if at.minute + m < 60]
+        miss = sorted(abs(pct(b[x].o, b[dtime(9, 30)].c)) for b in fives.values() if dtime(9, 30) in b
+                      for x in [next((n for n in near if n in b), None)] if x is not None)
         if len(miss) >= 15:
             errors[name] = (st.median(miss), miss[int(0.8 * (len(miss) - 1))], len(miss))
 
