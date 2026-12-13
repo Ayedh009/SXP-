@@ -102,7 +102,9 @@ def answer(hist, ns, vix_now, now):
     L += [f"XSP: {ns.price / 10:,.2f} (SPX {ns.price:,.0f}) | باقي {minutes} دقيقة", ""]
     side, lines = decision(ns)
     L += lines
-    if side:
+    if side:        # نتيجة backtests/hero_direction.py (59 يوم)
+        L.append("📉 بالاختبار: آخر ساعة هالقرار غلط أكثر من صح (33% إلى 43%). لا تعتمد عليه."
+                 if minutes <= 60 else "📊 بالاختبار: دقة القرار 44% إلى 47%، مثل رمي العملة أو أقل.")
         sg = 1 if side == "CALL" else -1
         near = int(ns.price / 10 + 0.5)
         L += ["", "السترايك | لا تدفع أكثر من | ينتهي صفر"]
