@@ -50,7 +50,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           CI_WINDOWS: "1"
           TEST_MINUTES: ${{ github.event.inputs.test_minutes }}
-        run: python spx_bot.py
+        run: python bots/spx_bot.py
 
       - uses: actions/cache/save@v4
         if: always() && hashFiles('state.json') != ''

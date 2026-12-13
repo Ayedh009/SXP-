@@ -6,7 +6,7 @@ import requests
 # يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
 SYSTEM_TAG = "🟠 نظام Gemini للشارت"
 MODEL = "gemini-flash-latest"
-STATE_FILE = "gemini_chart.json"
+STATE_FILE = "state/gemini_chart.json"
 NY = ZoneInfo("America/New_York")
 TZ = ZoneInfo("America/Chicago")
 MAX_PER_DAY = 50          # أقصى قراءات تلقائية في اليوم

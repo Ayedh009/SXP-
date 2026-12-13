@@ -30,7 +30,7 @@ jobs:
           path: ai_state.json
           key: ai-state-${{ github.run_id }}
           restore-keys: ai-state-
-      - run: python -u ai_follow.py
+      - run: python -u bots/ai_follow.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AI_BOT_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}

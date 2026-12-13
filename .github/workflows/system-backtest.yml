@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - run: mkdir -p stats && python system_backtest.py
+      - run: mkdir -p stats && python backtests/system_backtest.py
       - name: Save result
         run: |
           git config user.name "backtest-bot"

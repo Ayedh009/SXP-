@@ -55,7 +55,7 @@ jobs:
           NEWS_TEST: ${{ github.event.inputs.test == '1' && '1' || '' }}
           # مدة بقاء البوت شغالاً داخل التشغيلة (دقائق)
           NEWS_LOOP_MINUTES: ${{ github.event.inputs.minutes || (github.event_name == 'schedule' && (github.event.schedule == '30 4 * * 1' && '130' || github.event.schedule == '30 11 * * 1-5' && '335' || '300') || '') }}
-        run: python news_bot.py
+        run: python bots/news_bot.py
 
       - name: Save state
         if: always()

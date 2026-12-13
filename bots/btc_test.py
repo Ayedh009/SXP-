@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 URL = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
-STATE_FILE = "btc_state.json"
+STATE_FILE = "state/btc_state.json"
 TZ = ZoneInfo("America/Chicago")
 # يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
 SYSTEM_TAG = "🟤 نظام تجربة البتكوين"
