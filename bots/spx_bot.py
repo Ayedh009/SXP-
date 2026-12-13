@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 import ask
+import hero
 
 # ───────────────────────── الإعدادات ─────────────────────────
 NY = ZoneInfo("America/New_York")
@@ -611,6 +612,7 @@ class Bot:
         self.sigma_seen = set()
         self.sigmas = []
         self.orb_seen = set()
+        self.hero_hist, self.hero_day = None, None
         self.ctx = None          # آخر نسب QQQ/SPY
         self.ctx_t = 0
         self.ctx_fail_t = 0
@@ -1867,6 +1869,20 @@ class Bot:
                        {"date": f"{asked:%Y-%m-%d}", "time_ny": f"{asked:%H:%M}", "want": want,
                         "price": f"{ns.price:.2f}", "votes": sum(x for _, x in ask.votes(ns))})
 
+    def hero_reply(self, chat):
+        try:
+            now = datetime.now(NY)
+            if not self.hero_hist or self.hero_day != now.date():
+                self.hero_hist, self.hero_day = hero.history(self.api), now.date()
+            with self.lock:
+                ns = self.snapshot(last_session=True)
+            vix = [c.c for c in self.api._fetch(VIX_EPIC, "1d", "1mo") if c.t.date() < now.date()]
+            text = hero.answer(self.hero_hist, ns.price, vix[-1], now, ns.stale)
+        except Exception as e:
+            log.warning("هيرو: %s", e)
+            text = "⏸️ تعذر الحساب الحين، أعد المحاولة بعد دقيقة."
+        tg_send(text, chat if str(chat).startswith("-") else None)
+
     def commands(self):
         offset = None
         try:   # تجاهل الأوامر القديمة المتراكمة عند بدء التشغيل
@@ -1889,7 +1905,9 @@ class Bot:
                     if chat not in TG_CHATS:
                         continue
                     want = ask.parse(text)
-                    if want:
+                    if hero.is_command(text):
+                        self.hero_reply(chat)
+                    elif want:
                         self.ask_reply(want, chat, m.get("date"))
                     elif text.startswith("/report"):
                         with self.lock:
@@ -1903,7 +1921,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")
