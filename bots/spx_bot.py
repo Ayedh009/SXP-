@@ -14,6 +14,7 @@
 - سحب السيولة قبل RB، تنبيه إعادة اختبار الصندوق، رسالة إلغاء، تحذير انعكاس
 - سجل صفقات + سجل توقعات الإغلاق + سجل Σ (مجلد stats) + أمر /stats + ملخص نهاية اليوم
 - تنبيه عند حدوث عطل بدل الصمت، ودمج التنبيهات المتقاربة في رسالة واحدة
+- سيناريو عند الطلب: أرسل كول أو بوت أو تحليل (في الخاص أو القروب)
 - أوامر يدوية: /report  /status  /stats  /help
 
 المتغيرات البيئية المطلوبة:
@@ -34,6 +35,8 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import requests
+
+import ask
 
 # ───────────────────────── الإعدادات ─────────────────────────
 NY = ZoneInfo("America/New_York")
@@ -78,6 +81,7 @@ STATS_DIR = os.getenv("STATS_DIR", "stats")
 TRADES_CSV = os.path.join(STATS_DIR, "trades.csv")
 PRED_CSV = os.path.join(STATS_DIR, "close_predictions.csv")
 SIGMA_CSV = os.path.join(STATS_DIR, "sigma_log.csv")
+ASK_CSV = os.path.join(STATS_DIR, "asks.csv")
 # يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
 SYSTEM_TAG = "🔵 نظام SPX الأساسي"
 LOOP_SECONDS = 45          # دورة المراقبة
@@ -824,22 +828,28 @@ class Bot:
         self.q("\n".join(L))
 
     # ---- لقطة السوق ----
-    def snapshot(self):
+    def snapshot(self, last_session=False):
+        """last_session=True: إذا ما فيه بيانات اليوم نستخدم آخر جلسة (للرد على طلبك)."""
         now = datetime.now(NY)
         c5 = self.api.candles(SPX_EPIC, "MINUTE_5", 1000)
         if not c5:
             return None
         closed = [c for c in c5 if c.t + timedelta(minutes=5) <= now]
         sess = [c for c in c5 if OPEN <= c.t.time() < CLOSE]
-        today = [c for c in sess if c.t.date() == now.date()]
+        day = now.date()
+        if last_session and sess and not any(c.t.date() == day for c in sess):
+            day = sess[-1].t.date()
+        today = [c for c in sess if c.t.date() == day]
         if not today or len(closed) < 20:
             return None
-        pdates = sorted({c.t.date() for c in sess if c.t.date() < now.date()})
+        pdates = sorted({c.t.date() for c in sess if c.t.date() < day})
         prev = [c for c in sess if pdates and c.t.date() == pdates[-1]]
         hv = self._heavy()
 
         ns = SimpleNamespace()
         ns.now, ns.c5, ns.closed, ns.today = now, c5, closed, today
+        ns.day, ns.last_bar = day, c5[-1]
+        ns.stale = day != now.date() or not OPEN <= now.time() < CLOSE
         ns.price = c5[-1].c
         ns.last_t = c5[-1].t
         ns.data_age = max((now - c5[-1].t).total_seconds() / 60.0, 0.0)
@@ -1843,6 +1853,19 @@ class Bot:
         log.info("انتهت مرحلة التشغيل الحالية")
 
     # ---- الأوامر اليدوية ----
+    def ask_reply(self, want, chat, sent_at):
+        asked = datetime.fromtimestamp(sent_at, NY) if sent_at else datetime.now(NY)
+        with self.lock:
+            ns = self.snapshot(last_session=True)
+        if not ns:
+            tg_send("⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+            return
+        tg_send(ask.answer(ns, want, asked), chat)
+        if not ns.stale:     # سجل طلباتك حتى نراجع لاحقاً
+            csv_append(ASK_CSV, ["date", "time_ny", "want", "price", "votes"],
+                       {"date": f"{asked:%Y-%m-%d}", "time_ny": f"{asked:%H:%M}", "want": want,
+                        "price": f"{ns.price:.2f}", "votes": sum(x for _, x in ask.votes(ns))})
+
     def commands(self):
         offset = None
         try:   # تجاهل الأوامر القديمة المتراكمة عند بدء التشغيل
@@ -1864,7 +1887,10 @@ class Bot:
                     text = (m.get("text") or "").strip().lower()
                     if chat not in TG_CHATS:
                         continue
-                    if text.startswith("/report"):
+                    want = ask.parse(text)
+                    if want:
+                        self.ask_reply(want, chat, m.get("date"))
+                    elif text.startswith("/report"):
                         with self.lock:
                             ns = self.snapshot()
                         tg_send(self.report_text(ns) if ns else
@@ -1876,7 +1902,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")
