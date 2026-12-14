@@ -144,7 +144,7 @@ class Yahoo:
     UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
     MAP = {"MINUTE_5": ("5m", "5d"), "HOUR": ("60m", "1mo"),
-           "HOUR_4": ("60m", "1mo"), "DAY": ("1d", "1mo")}
+           "HOUR_4": ("60m", "3mo"), "DAY": ("1d", "1mo")}
 
     def _fetch(self, symbol, interval, rng):
         last_err = None
@@ -258,6 +258,76 @@ def htf_bias(cs):
 
 def bias_text(b):
     return {1: "صاعد 🟢", -1: "هابط 🔴", 0: "محايد ⚪"}[b]
+
+
+def trend_4h(hours, now, k=2):
+    """المسار الرئيسي على 4 ساعات بالقمم والقيعان.
+    هابط بعد الإغلاق تحت آخر قاع، ويبقى هابط (حتى أثناء التصحيح) إلى أن يُغلق فوق آخر قمة.
+    يعتمد على شموع الساعة المغلقة فقط. يرجع None إذا ما فيه كسر واضح."""
+    done = [c for c in hours if OPEN <= c.t.time() < CLOSE and
+            (c.t + timedelta(hours=1) <= now or c.t.date() < now.date() or now.time() >= CLOSE)]
+    bars, key = [], None                     # [أعلى، أدنى، إغلاق]
+    for c in done:
+        kk = (c.t.date(), (c.t.hour * 60 + c.t.minute - 570) // 240)
+        if kk != key:
+            bars.append([c.h, c.l, c.c])
+            key = kk
+        else:
+            b = bars[-1]
+            b[0], b[1], b[2] = max(b[0], c.h), min(b[1], c.l), c.c
+    bars = bars[-120:]
+    hi = lo = None                           # (رقم الشمعة، السعر)
+    state = 0
+    for i, b in enumerate(bars):
+        j = i - k
+        if j >= k:
+            win = bars[j - k:i + 1]
+            if bars[j][0] >= max(x[0] for x in win):
+                hi = (j, bars[j][0])
+            if bars[j][1] <= min(x[1] for x in win):
+                lo = (j, bars[j][1])
+        if hi and b[2] > hi[1]:
+            state = 1
+        elif lo and b[2] < lo[1]:
+            state = -1
+    pivot = hi if state < 0 else lo
+    if not state or not pivot:
+        return None
+    flip = pivot[1]                          # كسرها يقلب المسار
+    after = bars[pivot[0]:]
+    end = min(x[1] for x in after) if state < 0 else max(x[0] for x in after)
+    a, b = end + 0.5 * (flip - end), end + 0.618 * (flip - end)
+    return {"dir": state, "flip": flip, "zlo": min(a, b), "zhi": max(a, b)}
+
+
+def trend_text(tr, side, price):
+    """وصف الإشارة بالنسبة للمسار: مع المسار، أو صفقة تصحيح."""
+    if not tr:
+        return "🧭 المسار على 4 ساعات: غير واضح"
+    down = tr["dir"] < 0
+    name = "هابط 🔴" if down else "صاعد 🟢"
+    zone = f"{f(tr['zlo'])} – {f(tr['zhi'])}"
+    flip = f"إغلاق ساعة {'فوق' if down else 'تحت'} {f(tr['flip'])}"
+    in_zone = tr["zlo"] <= price <= tr["zhi"]
+    past = price > tr["zhi"] if down else price < tr["zlo"]
+    if side is None:                         # للتقرير
+        return (f"🧭 المسار الرئيسي (4 ساعات): {name}\n"
+                f"📍 منطقة ارتداد التصحيح: {zone}\n"
+                f"🔁 تغير المسار فقط عند {flip}")
+    if (side == "CALL") != down:             # مع المسار
+        out = (f"✅ مع المسار الرئيسي (4 ساعات {name})\n"
+               f"🔁 تغير المسار فقط عند {flip}")
+        if in_zone:
+            out += f"\n📍 السعر في منطقة ارتداد التصحيح ({zone})"
+        return out
+    out = (f"🔄 صفقة تصحيح — عكس المسار الرئيسي (4 ساعات {name}) ⚠️ مخاطرتها أعلى\n"
+           f"📍 منطقة ممكن ينتهي فيها التصحيح ويكمل {'النزول' if down else 'الصعود'}: {zone}\n"
+           f"🔁 تغير المسار فقط عند {flip}")
+    if in_zone:
+        out += "\n⛔ السعر داخل المنطقة الآن، ممكن التصحيح انتهى"
+    elif past:
+        out += "\n❗ السعر تعدى المنطقة، راقب نقطة تغير المسار"
+    return out
 
 
 def pred_ver(alert):
@@ -615,6 +685,7 @@ SIGMA_RESULT_AR = {"HIT": "حققت الحركة المتوقعة ✅", "MISS": 
 # ───────────────────────── البوت ─────────────────────────
 class Bot:
     def __init__(self):
+        self.trend_dir = 0
         self.api = Yahoo()
         self.lock = threading.Lock()
         self.heavy = None
@@ -651,6 +722,7 @@ class Bot:
             data = {
                 "day": str(self.day), "count": self.count,
                 "fired": [[str(d), h, m] for d, h, m in self.fired],
+                "trend_dir": self.trend_dir,
                 "signaled": list(self.signaled), "touched": list(self.touched),
                 "fvg_seen": list(self.fvg_seen),
                 "cross_seen": [t.isoformat() for t in self.cross_seen],
@@ -676,6 +748,7 @@ class Bot:
                 return
             with open(STATE_FILE, encoding="utf-8") as fh:
                 d = json.load(fh)
+            self.trend_dir = d.get("trend_dir", 0)      # المسار يستمر بين الأيام
             today = datetime.now(NY).date()
             if d.get("day") != str(today):
                 return
@@ -738,6 +811,12 @@ class Bot:
         h.daily = self.api.candles(SPX_EPIC, "DAY", 16)
         h.h1 = self.api.candles(SPX_EPIC, "HOUR", 120)
         h.h4 = self.api.candles(SPX_EPIC, "HOUR_4", 120)
+        h.trend = None
+        try:
+            h.trend = trend_4h(self.api._fetch(SPX_EPIC, "60m", "3mo"), datetime.now(NY))
+            self.check_trend_change(h.trend)
+        except Exception:
+            log.warning("تعذر حساب المسار")
         try:
             v = self.api.candles(VIX_EPIC, "DAY", 3)
             if v:
@@ -748,6 +827,19 @@ class Bot:
             log.warning("تعذر جلب VIX")
         self.heavy, self.heavy_t = h, time.time()
         return h
+
+    def check_trend_change(self, tr):
+        """تنبيه لما ينقلب المسار الرئيسي على 4 ساعات."""
+        if not tr:
+            return
+        old, self.trend_dir = self.trend_dir, tr["dir"]
+        if not old or old == tr["dir"]:
+            return
+        down = tr["dir"] < 0
+        self.q(f"🔁 تغير المسار الرئيسي (4 ساعات)\n"
+               f"صار {'هابط 🔴 بعد كسر آخر قاع' if down else 'صاعد 🟢 بعد كسر آخر قمة'}\n"
+               f"منطقة ارتداد التصحيح الجديدة: {f(tr['zlo'])} – {f(tr['zhi'])}\n"
+               f"يرجع ينقلب بإغلاق ساعة {'فوق' if down else 'تحت'} {f(tr['flip'])}")
 
     # ---- سياق QQQ و SPY ----
     def market_ctx(self):
@@ -881,6 +973,7 @@ class Bot:
         ns.vix, ns.vix_chg = hv.vix, hv.vix_chg
         ns.bias1h, ns.bias4h = htf_bias(hv.h1), htf_bias(hv.h4)
         ns.ctx = self.market_ctx() if CTX_ENABLED else None
+        ns.trend = getattr(hv, "trend", None)
 
         ns.day_high = max(c.h for c in today)
         ns.day_low = min(c.l for c in today)
@@ -940,7 +1033,8 @@ class Bot:
             f"الاتجاه: {direction}  |  التغير: {ns.change_pct:+.2f}%",
             f"السعر {ctrl_side} خط الكنترول ({f(ns.control)})",
             f"VIX: {vix_line}",
-            f"الفريم الكبير: 1س {bias_text(ns.bias1h)} | 4س {bias_text(ns.bias4h)}",
+            f"فريم الساعة: {bias_text(ns.bias1h)}",
+            trend_text(ns.trend, None, ns.price),
         ]
         cb = self.ctx_block(ns, None)
         if cb:
@@ -1248,14 +1342,12 @@ class Bot:
                 role = "تعمل المنطقة كمقاومة"
                 inval = f"إغلاق شمعة فوق {f(top)} يُلغيها"
                 htf = -ns.bias1h
-            htf_txt = ("متوافق مع الفريم الكبير ✅" if htf > 0 else
-                       "عكس الفريم الكبير ⚠️ (إشارة ارتداد)" if htf < 0 else
-                       "الفريم الكبير محايد")
             sweep_txt = (f"💧 سبقه سحب سيولة ({sw[0]} عند {f(sw[1])})" if sw
                          else "💧 بدون سحب سيولة")
             cb = self.ctx_block(ns, tside)
             self.q(
                 f"{title}\n━━━━━━━━━━━━━━\n"
+                f"{trend_text(getattr(ns, 'trend', None), tside, ns.price)}\n\n"
                 f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
                 f"{flags_text(fl)}\n"
                 f"{sweep_txt}\n\n"
@@ -1268,7 +1360,6 @@ class Bot:
                 f"وقف الخسارة: {f(sl)}\n"
                 f"الهدف الأول 1R: {f(tp1)}\n"
                 f"الهدف الثاني 2R: {f(tp2)}\n"
-                f"{htf_txt}\n"
                 f"السعر الآن: {f(ns.price)}"
                 f"{cb}\n\n"
                 f"{stamp(ns, rej.t, 'شمعة الرفض', full=False)}\n"
@@ -1325,13 +1416,11 @@ class Bot:
             self.add_trade(side, "ORB", score, entry, sl, tp1, tp2, c.t, ref=ref,
                            htf=htf, sweep=False, mkt=self.mkt_align(ns, side))
 
-            htf_txt = ("متوافق مع الفريم الكبير ✅" if htf > 0 else
-                       "عكس الفريم الكبير ⚠️" if htf < 0 else
-                       "الفريم الكبير محايد")
             emoji = "🟢" if long else "🔴"
             cb = self.ctx_block(ns, side)
             self.q(
                 f"🚀 اختراق الشمعة الأولى — {side} {emoji}\n━━━━━━━━━━━━━━\n"
+                f"{trend_text(getattr(ns, 'trend', None), side, ns.price)}\n\n"
                 f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
                 f"{flags_text(fl)}\n\n"
                 f"الشمعة الأولى: قمة {f(hi)} | قاع {f(lo)} (مدى {f(hi - lo)})\n"
@@ -1339,7 +1428,6 @@ class Bot:
                 f"عند {f(c.c)}\n\n"
                 f"سعر الدخول: {f(entry)}\nوقف الخسارة: {f(sl)}\n"
                 f"الهدف الأول TP1 (1R): {f(tp1)}\nالهدف الثاني TP2 (2R): {f(tp2)}\n"
-                f"{htf_txt}\n"
                 f"السعر الآن: {f(ns.price)}"
                 f"{cb}\n\n"
                 f"{stamp(ns, first.t, 'الشمعة الأولى', full=False)}\n"
@@ -1413,9 +1501,6 @@ class Bot:
 
             emoji = "🟢" if up else "🔴"
             side_ar = "كول" if up else "بوت"
-            htf_txt = ("متوافق مع الفريم الكبير ✅" if htf > 0 else
-                       "عكس الفريم الكبير ⚠️" if htf < 0 else
-                       "الفريم الكبير محايد")
             sweep_txt = (f"💧 سحب سيولة ({sw[0]} عند {f(sw[1])})" if sw
                          else "💧 بدون سحب سيولة")
             ext = f"{'قاع' if up else 'قمة'} الذيل: {f(rej.l if up else rej.h)}"
@@ -1423,6 +1508,7 @@ class Bot:
             self.q(
                 f"Σ سيغما {side_ar} {emoji} — {prob}% — خلال {lo}-{hi} د — "
                 f"متوقع {exp:g}$\n━━━━━━━━━━━━━━\n"
+                f"{trend_text(getattr(ns, 'trend', None), "CALL" if up else "PUT", ns.price)}\n\n"
                 f"الاتجاه: {'CALL' if up else 'PUT'} | الفريم: 5 دقائق\n"
                 f"سعر الدخول (إغلاق شمعة الرفض): {f(entry)}\n"
                 f"الهدف المتوقع: {f(target)} ({exp:+.1f} نقطة)\n"
@@ -1430,7 +1516,6 @@ class Bot:
                 f"{ext} | طول الذيل: {wick_pct:.0f}% من الشمعة\n"
                 f"{sweep_txt}\n"
                 f"التقاطعات: {flags_text(fl)}\n"
-                f"{htf_txt}\n"
                 f"السعر الآن: {f(ns.price)}"
                 f"{cb}\n\n"
                 f"{stamp(ns, rej.t, 'شمعة Σ')}\n\n"
@@ -1537,22 +1622,19 @@ class Bot:
         htf = ns.bias1h if long else -ns.bias1h
         self.add_trade(side, z.kind, score, entry, sl, tp1, tp2, k.t, ref=ref,
                        htf=htf, sweep=bool(sw), mkt=self.mkt_align(ns, side))
-        htf_txt = ("متوافقة مع الفريم الكبير ✅" if htf > 0 else
-                   "عكس الفريم الكبير ⚠️ (صفقة ارتداد)" if htf < 0 else
-                   "الفريم الكبير محايد")
         sweep_txt = (f"💧 سحب سيولة ({sw[0]} عند {f(sw[1])})" if sw
                      else "💧 بدون سحب سيولة")
         emoji = "🟢" if long else "🔴"
         cb = self.ctx_block(ns, side)
         self.q(
             f"🚨 إشارة {side} {emoji}\n━━━━━━━━━━━━━━\n"
+                f"{trend_text(getattr(ns, 'trend', None), side, ns.price)}\n\n"
             f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
             f"{flags_text(fl)}\n"
             f"{sweep_txt}\n\n"
             f"السبب: ارتداد من {z.name} ({f(z.lo)} – {f(z.hi)}) مع إغلاق شمعة مؤكد\n"
             f"سعر الدخول: {f(entry)}\nوقف الخسارة: {f(sl)}\n"
             f"الهدف الأول TP1 (1R): {f(tp1)}\nالهدف الثاني TP2 (2R): {f(tp2)}\n"
-            f"{htf_txt}"
             f"{cb}\n\n"
             f"{stamp(ns, k.t, 'شمعة التأكيد')}\n"
             f"🧱 {z.name} على شمعة: {hm(z.t)} نيويورك\n"
