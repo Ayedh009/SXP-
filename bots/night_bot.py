@@ -39,6 +39,38 @@ def in_rth(t):
     return dtime(9, 30) <= t.time() < dtime(16, 0)
 
 
+def live_candles():
+    """عقد S&P 500 في Hyperliquid: شغال 24 ساعة وبدون تأخير."""
+    now = int(time.time())
+    r = requests.post("https://api.hyperliquid.xyz/info", timeout=15, json={
+        "type": "candleSnapshot",
+        "req": {"coin": "xyz:SP500", "interval": "5m", "startTime": (now - 86400) * 1000,
+                "endTime": now * 1000}})
+    r.raise_for_status()
+    return [s.Candle(datetime.fromtimestamp(x["t"] // 1000, s.NY), float(x["o"]), float(x["h"]),
+                     float(x["l"]), float(x["c"]), float(x["v"])) for x in r.json()]
+
+
+def merge_live(es, live, now):
+    """يكمل آخر دقايق ES المتأخرة من المصدر اللحظي. يرجع None إذا المصدر ما ينفع."""
+    es = [c for c in es if int(c.t.timestamp()) % 300 == 0]     # نشيل صف السعر غير المكتمل
+    if len(es) < 20 or not live or now - live[-1].t > timedelta(minutes=10):
+        return None
+    cut = es[-3].t              # آخر شمعتين من ES ممكن تكون ناقصة
+    by_t = {c.t: c for c in live}
+    both = [(by_t[c.t], c) for c in es if c.t <= cut and c.t in by_t][-12:]
+    if len(both) < 6:
+        return None
+    off = statistics.median(a.c - b.c for a, b in both)
+    if abs(off) > 40:           # فرق غير طبيعي، ما نعتمد عليه
+        return None
+    # فوليوم المصدر اللحظي صغير، نكبره لمقياس ES
+    scale = sum(b.v for _, b in both) / (sum(a.v for a, _ in both) or 1)
+    tail = [s.Candle(c.t, c.o - off, c.h - off, c.l - off, c.c - off, c.v * scale)
+            for c in live if c.t > cut]
+    return [c for c in es if c.t <= cut] + tail
+
+
 def snapshot():
     now = datetime.now(s.NY)
     spx = [c for c in api.candles("^GSPC", "MINUTE_5", 1000) if in_rth(c.t)]
@@ -46,6 +78,18 @@ def snapshot():
     hours = api.candles("ES=F", "HOUR", 200)
     if not spx or not es:
         return None
+    try:
+        merged = merge_live(es, live_candles(), now)
+    except Exception as e:                     # يكمل على Yahoo المتأخر
+        print("live source error:", type(e).__name__)
+        merged = None
+    if merged:
+        es = merged
+        start = es[-1].t.timestamp()
+        clock.note("ES=F", start, min(time.time(), start + 300))
+        clock.SOURCE = "Hyperliquid (لحظي، تقريبي)"
+    else:
+        clock.SOURCE = "Yahoo ES (متأخر)"
     # فرق ES عن SPX من آخر ساعة مشتركة بينهم
     cash = {c.t: c.c for c in spx}
     basis = statistics.median([c.c - cash[c.t] for c in es if c.t in cash][-12:] or [0])
@@ -165,7 +209,7 @@ def handle(state, message):
         r = flow.read(ns.closed, ns.atr5)
         s.tg_send(flow.message(r) if r else "⏸️ البيانات ما تكفي الحين.", chat)
     else:
-        note = "\n".join(["🌙 الأسعار من عقود ES محولة إلى SPX (تقريبية)"] + forecast(ns)) + "\n\n"
+        note = "\n".join(["🌙 أسعار الليل محولة إلى SPX (تقريبية)"] + forecast(ns)) + "\n\n"
         s.tg_send(note + ask.answer(ns, want, ns.now), chat if chat.startswith("-") else None)
 
 
@@ -191,7 +235,7 @@ def main():
             for update in r.get("result", []):
                 state["offset"] = update["update_id"] + 1
                 handle(state, update.get("message") or {})
-            if time.time() - checked > 60:
+            if time.time() - checked > 30:
                 checked = time.time()
                 ns = snapshot()
                 if ns:

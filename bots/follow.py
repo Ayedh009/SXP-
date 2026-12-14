@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta, time as dtime
 import ask
 
 FILE = "follow.json"
-STATUS_EVERY = 15 * 60
+STATUS_EVERY = 5 * 60
 CHOP_EVERY = 30 * 60
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 SIDES = {"كول": "CALL", "call": "CALL", "c": "CALL", "بوت": "PUT", "put": "PUT", "p": "PUT"}
@@ -195,11 +195,11 @@ def start(data, chat, req, ns, now):
         far.append(base + risk if call else base - risk)
     f = {"side": side, "strike": strike, "xsp": xsp, "expiry": expiry.isoformat(), "entry": ns.price,
          "since": now.timestamp(), "best": ns.price, "t1": far[0], "t2": far[1], "stop": stop,
-         "sent": now.timestamp(), "done": []}
+         "sent": now.timestamp(), "done": [], "res": ups[0][1], "sup": downs[0][1]}
     data[chat] = f
     out = ["👁 بدأت المتابعة", status(f, ns, now), "",
            f"هدف 1: {far[0]:,.1f} | هدف 2: {far[1]:,.1f} | مستوى الخروج: {stop:,.1f}",
-           "أنبهك إذا انعكس الاتجاه أو صار تذبذب أو ضعفت الحركة، وتحديث كل 15 دقيقة.",
+           "أنبهك فوراً إذا انكسر دعم أو مقاومة أو انعكس الاتجاه، وتحديث كل 5 دقايق.",
            "لإيقافها أرسل: طلعت"]
     if note:
         out.insert(1, note)
@@ -265,19 +265,28 @@ def alerts(f, ns, now):
             done.append(key)
             out.append(f"✅ وصل {name} {f[key]:,.1f}")
 
-    # الانعكاس: لازم يثبت على شمعتين مغلقتين حتى ما يزعجك
+    # كسر دعم أو مقاومة: على السعر الحالي بدون انتظار إغلاق الشمعة
+    buf = max(1.0, 0.25 * atr)
+    res, sup = f.get("res"), f.get("sup")
+    up = res is not None and ns.price > res + buf
+    down = sup is not None and ns.price < sup - buf
+    if up or down:
+        mine = up == call
+        out.append(f"⚡ {'اختراق مقاومة' if up else 'كسر دعم'} {res if up else sup:,.1f} — "
+                   + ("لصالحك" if mine else "ضدك، انتبه"))
+    if up or down or res is None:
+        ups, downs = ask.levels(ns)
+        f["res"], f["sup"] = ups[0][1], downs[0][1]
+
+    # الانعكاس
     agree, against, broke = reading(f, ns)
-    bar = ns.closed[-1].t.isoformat()
     if (against >= 3 and agree <= 1) or (broke and against >= agree):
-        if f.get("bad_bar") not in (None, bar) and not f.get("reversed"):
+        if not f.get("reversed"):
             f["reversed"] = True
             out.append("🔄 انعكاس ضدك" + (" (كسر آخر 30 دقيقة)" if broke else "") + " — فكر بالخروج")
-        f.setdefault("bad_bar", bar)
-    else:
-        f.pop("bad_bar", None)
-        if f.get("reversed") and agree >= 3:
-            f["reversed"] = False
-            out.append("↩️ الاتجاه رجع معك")
+    elif f.get("reversed") and agree >= 3:
+        f["reversed"] = False
+        out.append("↩️ الاتجاه رجع معك")
 
     if efficiency(ns) < 0.2 and ts - f.get("chop_t", 0) >= CHOP_EVERY and ts - f["since"] >= 600:
         f["chop_t"] = ts

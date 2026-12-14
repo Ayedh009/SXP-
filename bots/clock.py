@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 NY, LOCAL = ZoneInfo("America/New_York"), ZoneInfo("America/Chicago")
 PRIMARY = "^GSPC"      # الرمز اللي يعتمد عليه البوت الحالي
+SOURCE = ""            # اسم مصدر السعر إذا يبي ينذكر
 LAST = {}              # الرمز -> (وقت فتح آخر شمعة، وقت آخر سعر أو None)
 
 
@@ -29,8 +30,9 @@ def footer(now=None):
             else f"{delay / 3600:.0f} ساعة")
     state = "مغلقة" if price_t is None or now >= end else "جارية"
     what = f"آخر سعر {at(price_t, f='%H:%M:%S')}" if price_t else f"أغلقت {at(end)}"
+    source = f"\n📡 المصدر: {SOURCE}" if SOURCE else ""
     return (f"\n┄┄┄┄┄┄\n🕯 الشمعة: {at(start)}–{at(end)} نيويورك (بتوقيتك {at(start, LOCAL)}) {state}\n"
-            f"⏱ {what} | أُرسلت {at(now, f='%H:%M:%S')} | التأخير {took} {mark}")
+            f"⏱ {what} | أُرسلت {at(now, f='%H:%M:%S')} | التأخير {took} {mark}{source}")
 
 
 def stamped(text, limit=4000):
