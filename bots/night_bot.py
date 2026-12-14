@@ -242,6 +242,9 @@ def main():
                 if ns:
                     follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
                     if not ns.stale:
+                        turn = ask.trend_change(state.setdefault("trend", {}), ns)
+                        if turn:
+                            s.tg_send(turn)
                         reading = flow.read(ns.closed, ns.atr5)
                         if flow.watch(state.setdefault("flow", {}), reading, ns.now):
                             s.tg_send(flow.message(reading))

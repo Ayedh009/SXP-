@@ -1849,6 +1849,9 @@ class Bot:
             try:       # متابعة العقود وقراءة السيولة ما توقف باقي البوت لو تعطلت
                 follow.check(self.follows, ns, tg_send, now)
                 if not ns.stale:
+                    turn = ask.trend_change(self.flow_memo.setdefault("trend", {}), ns)
+                    if turn:
+                        tg_send(turn)
                     r = self.flow_read(ns)
                     if flow.watch(self.flow_memo, r, now):
                         tg_send(flow.message(r))

@@ -61,6 +61,30 @@ def votes(ns):
     return out
 
 
+def trend(ns):
+    """الاتجاه اللحظي: UP أو DOWN أو None إذا مختلط."""
+    v = votes(ns)
+    up, down = sum(x > 0 for _, x in v), sum(x < 0 for _, x in v)
+    return "UP" if up >= 3 and down <= 1 else "DOWN" if down >= 3 and up <= 1 else None
+
+
+def trend_change(memo, ns):
+    """يرجع رسالة إذا تحول الاتجاه من صاعد لهابط أو العكس. يفحص مرة مع كل شمعة 5د تغلق."""
+    bar = ns.closed[-1].t.isoformat()
+    if memo.get("bar") == bar:
+        return None
+    memo["bar"] = bar
+    now, old = trend(ns), memo.get("dir")
+    if not now:            # المختلط ما يمسح آخر اتجاه واضح
+        return None
+    memo["dir"] = now
+    if not old or old == now:
+        return None
+    names = {"UP": "صاعد 🟢", "DOWN": "هابط 🔴"}
+    return "\n".join(["🔀 الاتجاه اللحظي تحول", f"من {names[old]} إلى {names[now]}", f"SPX الآن {ns.price:,.1f}",
+                      " | ".join(f"{n} {'🟢' if x > 0 else '🔴' if x < 0 else '⚪'}" for n, x in votes(ns))])
+
+
 def stop_distance(ns):
     return max(ns.atr5, 3.0)        # مسافة الوقف بالنقاط
 
