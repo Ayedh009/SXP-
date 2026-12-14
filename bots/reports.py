@@ -45,6 +45,14 @@ def _norm(text):
     return " ".join(t.split("@")[0].split())
 
 
+REPORT_WORDS = {"/report", "report", "ريبورت", "الريبورت", "تقرير", "التقرير"}
+
+
+def is_report(text):
+    """التقرير الكامل: يقبل الكلمة بالعربي أو الإنجليزي."""
+    return _norm(text) in REPORT_WORDS
+
+
 def parse(text):
     """يرجع ("frame", المفتاح) أو ("summary", None) أو ("advice", None) أو None."""
     t = _norm(text)

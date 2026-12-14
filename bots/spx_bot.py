@@ -1930,6 +1930,19 @@ class Bot:
         # النصيحة فيها عقودك فترد على نفس المحادثة، والباقي مثل كول وبوت
         tg_send(text, chat if cmd[0] == "advice" or str(chat).startswith("-") else None)
 
+    def full_report(self, chat):
+        """تقرير كامل عند الطلب: دائماً يرد، وقبل الافتتاح يعطي آخر جلسة."""
+        try:
+            with self.lock:
+                ns = self.snapshot(last_session=True)
+                text = self.report_text(ns) if ns else "⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة."
+            if ns and ns.day != ns.now.date():
+                text = f"🕘 ما فيه بيانات لجلسة اليوم للحين — هذا تقرير آخر جلسة ({ns.day:%Y-%m-%d})\n" + text
+        except Exception as e:
+            log.warning("تقرير كامل: %s", e)
+            text = "⏸️ تعذر جلب البيانات الحين، أرسل ريبورت مرة ثانية بعد دقيقة."
+        tg_send(text, chat)
+
     def hero_reply(self, chat):
         try:
             now = datetime.now(NY)
@@ -1954,6 +1967,7 @@ class Bot:
         except Exception:
             pass
         while True:
+            asking = None          # صاحب الأمر الجاري تنفيذه، حتى نبلغه لو فشل
             try:
                 r = requests.get(
                     f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates",
@@ -1965,6 +1979,7 @@ class Bot:
                     text = (m.get("text") or "").strip().lower()
                     if chat not in TG_CHATS:
                         continue
+                    asking = chat
                     want = ask.parse(text)
                     with self.lock:
                         handled = follow.handle(self.follows, chat, text,
@@ -1984,11 +1999,8 @@ class Bot:
                         self.report_reply(reports.parse(text), chat)
                     elif want:
                         self.ask_reply(want, chat, m.get("date"))
-                    elif text.startswith("/report"):
-                        with self.lock:
-                            ns = self.snapshot()
-                        tg_send(self.report_text(ns) if ns else
-                                "⏸️ لا توجد بيانات جلسة اليوم (السوق مغلق أو عطلة).", chat)
+                    elif reports.is_report(text):
+                        self.full_report(chat)
                     elif text.startswith("/stats"):
                         tg_send(self.stats_text(), chat)
                     elif text.startswith("/status"):
@@ -1996,11 +2008,13 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")
                 self.alert_error("استقبال الأوامر", e)
+                if asking:
+                    tg_send("⏸️ تعذر تنفيذ طلبك، أرسله مرة ثانية بعد دقيقة.", asking)
                 time.sleep(5)
 
 

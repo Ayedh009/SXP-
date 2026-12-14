@@ -200,7 +200,7 @@ def handle(state, message):
     want = ask.parse(text)
     ahead = text in ("افتتاح", "توقع", "/open")
     money = text in flow.WORDS
-    cmd = reports.parse(text)
+    cmd = ("summary", None) if reports.is_report(text) else reports.parse(text)
     if not want and not ahead and not money and not cmd:
         return
     ns = snapshot()
