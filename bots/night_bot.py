@@ -1,6 +1,6 @@
 """بوت الليل: سيناريو SPX من عقود ES الآجلة، ومتابعة صفقتك حتى الصبح.
 
-الأوامر: كول / بوت / تحليل — دخلت كول / دخلت بوت — طلعت
+الأوامر: كول / بوت / تحليل — صانع — متابعة كول 7120 — دخلت كول / دخلت بوت — متابعة — طلعت
 يشتغل من 4:40 العصر إلى 8:55 الصبح بتوقيت نيويورك، وبعدها يستلم بوت SPX.
 """
 import json
@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import requests
 
 import ask
+import flow
+import follow
 import sessions
 import spx_bot as s
 
@@ -75,6 +77,10 @@ def snapshot():
     ns.control = ctrl[-1]
     ns.bias1h, ns.ctx = s.htf_bias(hours), None
     ns.zones = s.find_obs(closed[-300:], ns.atr5) + s.find_fvgs(closed[-300:], ns.atr5)
+    try:                                        # لتقدير قيمة العقد
+        ns.vix = api.candles("^VIX", "DAY", 3)[-1].c
+    except Exception:
+        ns.vix = None
     return ns
 
 
@@ -127,7 +133,7 @@ def load():
         with open(STATE, encoding="utf-8") as fh:
             return json.load(fh)
     except (OSError, ValueError):
-        return {"offset": 0, "trades": {}}
+        return {"offset": 0}
 
 
 def save(state):
@@ -135,72 +141,27 @@ def save(state):
         json.dump(state, fh, ensure_ascii=False)
 
 
-def open_trade(state, chat, side, ns):
-    """تتبع صفقتك: هدفين قدامك ووقف خلف أقرب مستوى."""
-    ups, downs = ask.levels(ns)
-    call = side == "CALL"
-    ahead, behind = (ups, downs) if call else (downs, ups)
-    buf = ask.stop_distance(ns)
-    stop = behind[0][1] - buf if call else behind[0][1] + buf
-    # الهدف لازم يكون أبعد من الوقف، ما نحط هدف على بعد نقطة
-    risk = abs(ns.price - stop)
-    far = [v for _, v in ahead if abs(v - ns.price) >= risk]
-    while len(far) < 2:
-        base = far[-1] if far else ns.price
-        far.append(base + risk if call else base - risk)
-    t1, t2 = far[0], far[1]
-    state["trades"][chat] = {"side": side, "entry": ns.price, "t1": t1, "t2": t2,
-                             "stop": stop, "hit1": False, "since": ns.now.timestamp()}
-    s.tg_send(f"👁 أتابع {side} من {ns.price:,.1f}\n"
-              f"هدف 1: {t1:,.1f}\nهدف 2: {t2:,.1f}\nالوقف: {stop:,.1f}\n"
-              f"أنبهك إذا وصل واحد منها. إذا طلعت أرسل: طلعت", chat)
-
-
-def follow(state, ns):
-    for chat, tr in list(state["trades"].items()):
-        call = tr["side"] == "CALL"
-        bars = [c for c in ns.night if c.t.timestamp() >= tr["since"]]   # شموع بعد دخولك فقط
-        highs = [c.h for c in bars] + [ns.price]
-        lows = [c.l for c in bars] + [ns.price]
-        best = max(highs) if call else min(lows)
-        worst = min(lows) if call else max(highs)
-        points = (ns.price - tr["entry"]) * (1 if call else -1)
-        now_line = f"SPX الآن {ns.price:,.1f} ({points:+.1f} نقطة من دخولك)"
-        if (worst <= tr["stop"]) if call else (worst >= tr["stop"]):
-            s.tg_send(f"❌ {tr['side']} وصل الوقف {tr['stop']:,.1f}\n{now_line}", chat)
-            del state["trades"][chat]
-        elif (best >= tr["t2"]) if call else (best <= tr["t2"]):
-            s.tg_send(f"✅✅ {tr['side']} وصل الهدف الثاني {tr['t2']:,.1f}\n{now_line}", chat)
-            del state["trades"][chat]
-        elif not tr["hit1"] and ((best >= tr["t1"]) if call else (best <= tr["t1"])):
-            tr["hit1"] = True
-            s.tg_send(f"✅ {tr['side']} وصل الهدف الأول {tr['t1']:,.1f}\n{now_line}", chat)
-
-
 def handle(state, message):
     chat = str(message.get("chat", {}).get("id", ""))
     text = (message.get("text") or "").strip()
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
-    entered = ask.parse(text[5:]) if text.startswith("دخلت ") else None
-    want = ask.parse(text)
-    if text in ("طلعت", "/exit"):
-        done = state["trades"].pop(chat, None)
-        s.tg_send("تم، وقفت المتابعة." if done else "ما عندك صفقة أتابعها.", chat)
+    now = datetime.now(s.NY)
+    if follow.handle(state["follows"], chat, text, snapshot, s.tg_send, now):
         return
+    want = ask.parse(text)
     ahead = text in ("افتتاح", "توقع", "/open")
-    if not want and not ahead and entered not in ("CALL", "PUT"):
+    money = text in flow.WORDS
+    if not want and not ahead and not money:
         return
     ns = snapshot()
     if not ns:
         s.tg_send("⏸️ ما فيه بيانات كافية للعقود الآجلة الحين (ممكن السوق مقفل).", chat)
     elif ahead:
         s.tg_send("\n".join(forecast(ns)), chat if chat.startswith("-") else None)
-    elif entered in ("CALL", "PUT"):
-        if ns.stale:
-            s.tg_send("⏸️ البيانات قديمة، ما أقدر أتابع صفقة الحين.", chat)
-        else:
-            open_trade(state, chat, entered, ns)
+    elif money:
+        r = flow.read(ns.closed, ns.atr5)
+        s.tg_send(flow.message(r) if r else "⏸️ البيانات ما تكفي الحين.", chat)
     else:
         note = "\n".join(["🌙 الأسعار من عقود ES محولة إلى SPX (تقريبية)"] + forecast(ns)) + "\n\n"
         s.tg_send(note + ask.answer(ns, want, ns.now), chat if chat.startswith("-") else None)
@@ -214,6 +175,7 @@ def main():
         return
     until = now + (timedelta(minutes=int(test)) if test else MAX_RUN)
     state, checked, alerted = load(), 0.0, 0.0
+    state["follows"] = follow.load()          # ملف مشترك مع بوت النهار
     try:
         STATS.update(sessions.load())
     except Exception as e:                      # بدون إحصائيات يكمل البوت
@@ -227,11 +189,15 @@ def main():
             for update in r.get("result", []):
                 state["offset"] = update["update_id"] + 1
                 handle(state, update.get("message") or {})
-            if state["trades"] and time.time() - checked > 60:
+            if time.time() - checked > 60:
                 checked = time.time()
                 ns = snapshot()
-                if ns and not ns.stale:
-                    follow(state, ns)
+                if ns:
+                    follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
+                    if not ns.stale:
+                        reading = flow.read(ns.closed, ns.atr5)
+                        if flow.watch(state.setdefault("flow", {}), reading, ns.now):
+                            s.tg_send(flow.message(reading))
             if time.time() - alerted > 60:
                 alerted = time.time()
                 session_alerts(state, datetime.now(s.NY))
@@ -241,11 +207,6 @@ def main():
         except Exception as e:
             print("error:", type(e).__name__)
             time.sleep(10)
-    if not test and not in_window(datetime.now(s.NY)) and state["trades"]:
-        for chat in state["trades"]:
-            s.tg_send("🌅 انتهت متابعة الليل. صفقتك ما وصلت هدف ولا وقف، راقبها بنفسك.", chat)
-        state["trades"] = {}
-        save(state)
 
 
 if __name__ == "__main__":

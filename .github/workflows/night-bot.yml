@@ -33,6 +33,12 @@ jobs:
           path: night_state.json
           key: night-state-${{ github.run_id }}
           restore-keys: night-state-
+      - uses: actions/cache/restore@v4
+        with:
+          path: follow.json
+          key: follow-${{ github.run_id }}
+          restore-keys: follow-
+
       - run: python -u bots/night_bot.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -43,3 +49,8 @@ jobs:
         with:
           path: night_state.json
           key: night-state-${{ github.run_id }}
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('follow.json') != ''
+        with:
+          path: follow.json
+          key: follow-${{ github.run_id }}

@@ -37,6 +37,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 import ask
+import flow
+import follow
 import hero
 
 # ───────────────────────── الإعدادات ─────────────────────────
@@ -627,6 +629,8 @@ class Bot:
         self.last_signal = {}
         self.trades = []
         self.outbox = []
+        self.follows = follow.load()
+        self.flow_memo = {}
         self.err_sent = {}
         self.day = None
         self.count = 0
@@ -646,6 +650,7 @@ class Bot:
                 "sigma_seen": list(self.sigma_seen),
                 "sigmas": [_enc(s) for s in self.sigmas],
                 "orb_seen": list(self.orb_seen),
+                "flow_memo": self.flow_memo,
                 "ctx_sign": dict(self.ctx_sign),
                 "preds": [_enc(p) for p in self.preds],
                 "last_signal": {k: v.isoformat() for k, v in self.last_signal.items()},
@@ -675,6 +680,7 @@ class Bot:
             self.sigma_seen = set(d.get("sigma_seen", []))
             self.sigmas = [_dec(s, ["t0"]) for s in d.get("sigmas", [])]
             self.orb_seen = set(d.get("orb_seen", []))
+            self.flow_memo = dict(d.get("flow_memo", {}))
             self.ctx_sign = dict(d.get("ctx_sign", {}))
             self.preds = [_dec(p, ["t"]) for p in d.get("preds", [])]
             self.last_signal = {k: datetime.fromisoformat(v) for k, v in d["last_signal"].items()}
@@ -1832,6 +1838,15 @@ class Bot:
                 self.check_alerts(ns)
             finally:
                 self.flush()
+            try:       # متابعة العقود وقراءة السيولة ما توقف باقي البوت لو تعطلت
+                follow.check(self.follows, ns, tg_send, now)
+                if not ns.stale:
+                    r = self.flow_read(ns)
+                    if flow.watch(self.flow_memo, r, now):
+                        tg_send(flow.message(r))
+            except Exception as e:
+                log.exception("متابعة/سيولة")
+                self.alert_error("المتابعة وقراءة السيولة", e)
             for h, m, kind in SCHEDULE:
                 due = now.replace(hour=h, minute=m, second=0, microsecond=0)
                 key = (now.date(), h, m)
@@ -1864,6 +1879,13 @@ class Bot:
                 self.alert_error("الدورة الرئيسية", e)
             time.sleep(LOOP_SECONDS)
         log.info("انتهت مرحلة التشغيل الحالية")
+
+    def flow_read(self, ns):
+        """فوليوم SPY أدق من فوليوم المؤشر، فنركبه على شموع SPX."""
+        vol = {c.t: c.v for c in self.api.candles("SPY", "MINUTE_5", 400)}
+        bars = [Candle(c.t, c.o, c.h, c.l, c.c, vol[c.t]) for c in ns.closed
+                if c.t in vol and OPEN <= c.t.time() < CLOSE]
+        return flow.read(bars, ns.atr5)
 
     # ---- الأوامر اليدوية ----
     def ask_reply(self, want, chat, sent_at):
@@ -1916,7 +1938,18 @@ class Bot:
                     if chat not in TG_CHATS:
                         continue
                     want = ask.parse(text)
-                    if hero.is_command(text):
+                    with self.lock:
+                        handled = follow.handle(self.follows, chat, text,
+                                                lambda: self.snapshot(last_session=True),
+                                                tg_send, datetime.now(NY))
+                    if handled:
+                        continue
+                    if text in flow.WORDS:
+                        with self.lock:
+                            ns = self.snapshot(last_session=True)
+                            r = self.flow_read(ns) if ns else None
+                        tg_send(flow.message(r) if r else "⏸️ البيانات ما تكفي الحين.", chat)
+                    elif hero.is_command(text):
                         self.hero_reply(chat)
                     elif want:
                         self.ask_reply(want, chat, m.get("date"))
@@ -1932,7 +1965,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول / دخلت بوت — متابعة دخولك\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

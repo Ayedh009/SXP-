@@ -44,6 +44,12 @@ jobs:
           key: spx-state-${{ github.run_id }}
           restore-keys: spx-state-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: follow.json
+          key: follow-${{ github.run_id }}
+          restore-keys: follow-
+
       - name: Run bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -57,6 +63,12 @@ jobs:
         with:
           path: state.json
           key: spx-state-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('follow.json') != ''
+        with:
+          path: follow.json
+          key: follow-${{ github.run_id }}
 
       - name: Save stats (trade and prediction logs)
         if: always()
