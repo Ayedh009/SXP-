@@ -85,8 +85,9 @@ def tested(phase):
         with open(STATS_FILE, encoding="utf-8") as fh:
             st = json.load(fh)
         r = st["phases"][phase]
+        warn = "\n⛔ مثل رمي العملة أو أقل، لا تدخل عليها لوحدها." if r["hit30"] < 55 else ""
         return (f"📊 بالاختبار ({st['days']} يوم): السعر مشى مع هالقراءة بعد 30 دقيقة "
-                f"{r['hit30']:.0f}% من {r['n']} مرة")
+                f"{r['hit30']:.0f}% من {r['n']} مرة{warn}")
     except (OSError, KeyError, ValueError):
         return "📊 دقة هالقراءة ما انقاست بعد."
 
@@ -98,9 +99,9 @@ def message(r):
     bias = BIAS[r["phase"]]
     out.append("")
     if bias == "CALL":
-        out += [f"التوجه المرجح: صعود. يتأكد بإغلاق 5د فوق {r['hi']:,.1f}", f"تلغى القراءة تحت {r['lo']:,.1f}"]
+        out += [f"القراءة تميل للصعود. تتأكد بإغلاق 5د فوق {r['hi']:,.1f}", f"تلغى القراءة تحت {r['lo']:,.1f}"]
     elif bias == "PUT":
-        out += [f"التوجه المرجح: هبوط. يتأكد بإغلاق 5د تحت {r['lo']:,.1f}", f"تلغى القراءة فوق {r['hi']:,.1f}"]
+        out += [f"القراءة تميل للهبوط. تتأكد بإغلاق 5د تحت {r['lo']:,.1f}", f"تلغى القراءة فوق {r['hi']:,.1f}"]
     else:
         out.append(f"انتظر: خروج فوق {r['hi']:,.1f} أو تحت {r['lo']:,.1f}")
     if bias:
