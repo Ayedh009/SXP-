@@ -158,7 +158,7 @@ def money_line(f, cost, value):
     diff = value - cost
     start = "سعر شرائك" if f.get("paid") is not None else "عند البداية ≈"
     return [f"💵 القيمة: {start} {cost:,.0f}$ ← الآن ≈ {value:,.0f}$",
-            f"{'🟩 ربح' if diff >= 0 else '🟥 خسارة'} تقديرية {abs(diff):,.0f}$ ({diff / cost * 100:+.0f}%)"]
+            f"{'🟩 ربح تقديري' if diff >= 0 else '🟥 خسارة تقديرية'} {abs(diff):,.0f}$ ({diff / cost * 100:+.0f}%)"]
 
 
 def move_line(f, spot):
