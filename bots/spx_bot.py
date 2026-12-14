@@ -41,6 +41,7 @@ import clock
 import flow
 import follow
 import hero
+import reports
 
 # ───────────────────────── الإعدادات ─────────────────────────
 NY = ZoneInfo("America/New_York")
@@ -1913,6 +1914,22 @@ class Bot:
                        {"date": f"{asked:%Y-%m-%d}", "time_ny": f"{asked:%H:%M}", "want": want,
                         "price": f"{ns.price:.2f}", "votes": sum(x for _, x in ask.votes(ns))})
 
+    def report_reply(self, cmd, chat):
+        """تحليل فريم / ملخص / نصيحتك."""
+        try:
+            now = datetime.now(NY)
+            with self.lock:
+                ns = self.snapshot(last_session=True)
+                held = [follow.status(x, ns, now) for x in self.follows.values()
+                        if ns and x.get("chat") == chat] if cmd[0] == "advice" else []
+            text = (reports.answer(self.api, ns, cmd, held, now) if ns
+                    else "⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.")
+        except Exception as e:
+            log.warning("تقرير عند الطلب: %s", e)
+            text = "⏸️ تعذر التحليل الحين، أعد المحاولة بعد دقيقة."
+        # النصيحة فيها عقودك فترد على نفس المحادثة، والباقي مثل كول وبوت
+        tg_send(text, chat if cmd[0] == "advice" or str(chat).startswith("-") else None)
+
     def hero_reply(self, chat):
         try:
             now = datetime.now(NY)
@@ -1963,6 +1980,8 @@ class Bot:
                         tg_send(flow.message(r) if r else "⏸️ البيانات ما تكفي الحين.", chat)
                     elif hero.is_command(text):
                         self.hero_reply(chat)
+                    elif reports.parse(text):
+                        self.report_reply(reports.parse(text), chat)
                     elif want:
                         self.ask_reply(want, chat, m.get("date"))
                     elif text.startswith("/report"):
@@ -1977,7 +1996,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول / دخلت بوت — متابعة دخولك\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\n/report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

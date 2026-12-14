@@ -1,6 +1,6 @@
 """بوت الليل: سيناريو SPX من عقود ES الآجلة، ومتابعة صفقتك حتى الصبح.
 
-الأوامر: كول / بوت / تحليل — صانع — متابعة كول 7120 — دخلت كول / دخلت بوت — متابعة — طلعت
+الأوامر: كول / بوت / تحليل — ملخص — نصيحتك — اسم الفريم — صانع — متابعة كول 7120 — دخلت كول / دخلت بوت — متابعة — طلعت
 يشتغل من 4:40 العصر إلى 8:55 الصبح بتوقيت نيويورك، وبعدها يستلم بوت SPX.
 """
 import json
@@ -16,6 +16,7 @@ import ask
 import clock
 import flow
 import follow
+import reports
 import sessions
 import spx_bot as s
 
@@ -199,11 +200,21 @@ def handle(state, message):
     want = ask.parse(text)
     ahead = text in ("افتتاح", "توقع", "/open")
     money = text in flow.WORDS
-    if not want and not ahead and not money:
+    cmd = reports.parse(text)
+    if not want and not ahead and not money and not cmd:
         return
     ns = snapshot()
     if not ns:
         s.tg_send("⏸️ ما فيه بيانات كافية للعقود الآجلة الحين (ممكن السوق مقفل).", chat)
+    elif cmd:
+        held = [follow.status(x, ns, now) for x in state["follows"].values()
+                if x.get("chat") == chat] if cmd[0] == "advice" else []
+        try:
+            out = "🌙 أسعار الليل محولة إلى SPX (تقريبية)\n" + reports.answer(api, ns, cmd, held, now)
+        except Exception as e:
+            print("reports:", type(e).__name__)
+            out = "⏸️ تعذر التحليل الحين، أعد المحاولة بعد دقيقة."
+        s.tg_send(out, chat if cmd[0] == "advice" or chat.startswith("-") else None)
     elif ahead:
         s.tg_send("\n".join(forecast(ns)), chat if chat.startswith("-") else None)
     elif money:

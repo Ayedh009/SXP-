@@ -4,6 +4,7 @@
   متابعة كول 7120        (التاريخ اختياري: 12/14 ، وسعر شرائك اختياري: بسعر 3.5)
   7120 c   أو   7120p 12/14
   دخلت كول / دخلت بوت
+  دخلت كول 7110   (يسألك بكم اشتريت، وبعد ردك يبدأ المتابعة)
   متابعة          (حالة كل العقود)
   طلعت            (مع أكثر من عقد: رد على رسالته، أو طلعت 7120 ، أو طلعت الكل)
 
@@ -27,6 +28,9 @@ SIDE_RE = r"(كول|بوت|call|put|c|p)"
 STOP_RE = (r"(?:طلعت|/exit|وقف المتابعة|وقف المتابعه|الغاء المتابعة|إلغاء المتابعة)"
            r"( الكل| كل)?(?: (كول|بوت|call|put|c|p))?(?: ?(\d{3,5}))?(?: ?(كول|بوت|call|put|c|p))?")
 FOLLOW_RE = r"(?<!\S)(متابعة|متابعه|تابع|follow)(?!\S)"
+PENDING = {}                 # المحادثة -> طلب "دخلت" ينتظر سعر الشراء
+PENDING_FOR = 10 * 60
+NO_PRICE = {"تخطي", "بدون", "بدون سعر", "ما ادري", "ما أدري", "مدري"}
 
 
 def load():
@@ -79,7 +83,38 @@ def parse(text):
     side, strike = (SIDES[b], int(a)) if a.isdigit() else (SIDES[a], int(b) if b else None)
     if not wants and strike is None:      # "كول" لحالها سيناريو مو متابعة
         return None
-    return "open", {"side": side, "strike": strike, "day": day, "paid": paid}
+    return "open", {"side": side, "strike": strike, "day": day, "paid": paid, "entered": entered}
+
+
+def price_reply(text):
+    """رد على سؤال السعر. يرجع (فهمناه، السعر أو None إذا تخطى)."""
+    t = " ".join((text or "").translate(DIGITS).lower().split()).strip(" .!؟?،$")
+    if t in NO_PRICE:
+        return True, None
+    m = re.fullmatch(r"(?:بسعر |سعر |ب ?|@ ?)?\$? ?(\d+(?:\.\d+)?) ?(?:\$|دولار)?", t)
+    if not m or not float(m[1]):
+        return False, None
+    value = float(m[1])
+    return True, value / 100 if value >= 100 else value     # 350 معناها 350$ يعني 3.50
+
+
+def ask_price(chat, req, ns, now, msg_id):
+    """يحفظ الطلب ويرجع سؤال السعر، أو رسالة خطأ."""
+    strike, side = req["strike"], req["side"]
+    xsp = strike < 2000
+    full = strike * 10 if xsp else strike
+    if abs(full / ns.price - 1) > 0.1:
+        return f"⚠️ السترايك بعيد جداً عن SPX الآن ({ns.price:,.0f}). تأكد من الرقم وأعد الإرسال."
+    expiry, note = expiry_for(req["day"], now)
+    value = model_value({"strike": full, "side": side, "xsp": xsp, "expiry": expiry.isoformat()},
+                        ns.price, ns, now)
+    PENDING[chat] = {"req": req, "msg": msg_id, "t": now.timestamp()}
+    out = [f"✍️ سجلت دخولك: {side} {strike}{' XSP' if xsp else ''} — انتهاء {expiry:%m/%d}",
+           f"SPX الآن {ns.price:,.1f} | قيمة العقد التقديرية ≈ {value:,.0f}$",
+           "", "كم سعر شرائك؟ اكتب الرقم بس (مثل 3.5)، أو اكتب: تخطي"]
+    if note:
+        out.insert(1, note)
+    return "\n".join(out)
 
 
 def _trading(d):
@@ -332,10 +367,36 @@ def _pick(mine, req, reply_to):
 
 def handle(data, chat, text, get_ns, send, now, msg_id=None, reply_to=None):
     """يرجع True إذا الرسالة من أوامر المتابعة."""
+    wait = PENDING.get(chat)
+    if wait and now.timestamp() - wait["t"] > PENDING_FOR:
+        wait = PENDING.pop(chat) and None
+    if wait:
+        ok, paid = price_reply(text)
+        if ok:
+            ns = get_ns()
+            if not ns or ns.stale:
+                send("⏸️ البيانات متأخرة الحين، أرسل السعر مرة ثانية بعد دقيقة.", chat, msg_id)
+                return True
+            del PENDING[chat]
+            for k, f in data.items():
+                f.setdefault("chat", k)
+            key = f"{chat}:{wait['msg'] or now.timestamp()}"
+            out, started = start(data, key, chat, dict(wait["req"], paid=paid), ns, now)
+            if started:
+                data[key]["msg"] = wait["msg"]
+                _post(data[key], out, send)
+                save(data)
+            else:
+                send(out, chat, msg_id)
+            return True
     cmd = parse(text)
     if not cmd:
         return False
     kind, req = cmd
+    had_pending = PENDING.pop(chat, None)          # أمر جديد يلغي سؤال السعر القديم
+    if kind == "stop" and had_pending and not _mine(data, chat):
+        send("تم، ألغيت طلب الدخول.", chat, msg_id)
+        return True
     for k, f in data.items():          # ملفات قديمة: المفتاح كان رقم المحادثة
         f.setdefault("chat", k)
     mine = _mine(data, chat)
@@ -358,6 +419,8 @@ def handle(data, chat, text, get_ns, send, now, msg_id=None, reply_to=None):
         if not ns or (kind == "open" and ns.stale):
             send("⏸️ السوق مقفل أو البيانات متأخرة، ما أقدر أبدأ المتابعة الحين. أرسلها بعد ما يفتح.",
                  chat, msg_id)
+        elif kind == "open" and req["entered"] and req["strike"] and req["paid"] is None:
+            send(ask_price(chat, req, ns, now, msg_id), chat, msg_id)
         elif kind == "status":
             for f in mine.values():
                 _post(f, status(f, ns, now), send)
