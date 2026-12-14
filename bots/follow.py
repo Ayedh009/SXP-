@@ -144,7 +144,9 @@ def model_value(f, spot, ns, now):
 def money(f, spot, ns, now):
     """(التكلفة، القيمة الحين). إذا كتبت سعر شرائك نضيف عليه تغير القيمة التقديرية."""
     value = model_value(f, spot, ns, now)
-    if f.get("paid") is None or f.get("v0") is None:
+    if f.get("v0") is None:            # متابعة بدأت قبل إضافة الربح
+        f["v0"] = model_value(f, f["entry"], ns, now)
+    if f.get("paid") is None:
         return f.get("v0"), value
     cost = f["paid"] * 100
     if minutes_left(date.fromisoformat(f["expiry"]), now) <= 0:
@@ -152,24 +154,25 @@ def money(f, spot, ns, now):
     return cost, max(cost + value - f["v0"], 0.0)
 
 
-def money_line(f, cost, value):
+def pl_line(f, cost, value):
     if not cost:
         return []
     diff = value - cost
-    start = "سعر شرائك" if f.get("paid") is not None else "عند البداية ≈"
-    return [f"💵 القيمة: {start} {cost:,.0f}$ ← الآن ≈ {value:,.0f}$",
-            f"{'🟩 ربح تقديري' if diff >= 0 else '🟥 خسارة تقديرية'} {abs(diff):,.0f}$ ({diff / cost * 100:+.0f}%)"]
+    base = "شرائك" if f.get("paid") is not None else "البداية ≈"
+    mark = "🟩 ربح" if diff >= 0 else "🟥 خسارة"
+    return [f"{mark} تقديري {abs(diff):,.0f}$ ({diff / cost * 100:+.0f}%) | {base} {cost:,.0f}$"]
 
 
 def move_line(f, spot):
+    """للتقرير: من وين بدأ السعر ووين وصل."""
     move = spot - f["entry"]
     mine = move * (1 if f["side"] == "CALL" else -1)
     tag = "لصالحك" if mine > 0 else "ضدك" if mine < 0 else "ثابت"
-    return f"📏 SPX: {f['entry']:,.1f} ← {spot:,.1f} ({move:+.1f} نقطة، {tag})"
+    return f"SPX: من {f['entry']:,.1f} إلى {spot:,.1f} ({move:+.1f} نقطة، {tag})"
 
 
 def contract_lines(f, ns, now):
-    """الربح التقديري، وكم يخسر العقد لو السعر واقف."""
+    """قيمة العقد التقديرية، ذوبانها، والربح."""
     if not f.get("strike"):
         return []
     mins = minutes_left(date.fromisoformat(f["expiry"]), now)
@@ -179,8 +182,9 @@ def contract_lines(f, ns, now):
     lost = value - premium(ns.price, f["strike"], f["side"], vix, mins - 30)
     gap = (ns.price - f["strike"]) * (1 if f["side"] == "CALL" else -1)
     where = f"داخل السترايك بـ {gap:.1f}" if gap > 0 else f"يبعد عن السترايك {-gap:.1f} نقطة"
-    return money_line(f, *money(f, ns.price, ns, now)) + [
-        where, f"ذوبان لو وقف السعر ≈ {lost * mult:,.0f}$ كل 30 دقيقة"]
+    cost, now_value = money(f, ns.price, ns, now)
+    return [where, f"قيمة تقديرية ≈ {now_value:,.0f}$ | ذوبان لو وقف السعر ≈ {lost * mult:,.0f}$ كل 30 دقيقة"
+            ] + pl_line(f, cost, now_value)
 
 
 def reading(f, ns):
@@ -217,8 +221,9 @@ def status(f, ns, now):
         state = "⛔ الاتجاه ضدك"
     else:
         state = "⚠️ مختلط"
-    return "\n".join([title(f), move_line(f, ns.price), f"{state} | معك {agree} وضدك {against}"]
-                     + contract_lines(f, ns, now))
+    points = (ns.price - f["entry"]) * (1 if f["side"] == "CALL" else -1)
+    return "\n".join([title(f), f"SPX الآن {ns.price:,.1f} ({points:+.1f} من بداية المتابعة)",
+                      f"{state} | معك {agree} وضدك {against}"] + contract_lines(f, ns, now))
 
 
 def report(f, ns, now):
@@ -237,7 +242,8 @@ def report(f, ns, now):
            f"أفضل حركة معك: {best:+.1f} | أسوأ حركة ضدك: {worst:+.1f}"]
     if f.get("strike"):
         cost, value = money(f, spot, ns, now)
-        out += money_line(f, cost, value)
+        out.append(f"القيمة: من {cost:,.0f}$ إلى {value:,.0f}$")
+        out += pl_line(f, cost, value)
         if f.get("peak"):
             out.append(f"أعلى قيمة وصلها ≈ {max(f['peak'], value):,.0f}$")
     done = f.get("done", [])
