@@ -197,21 +197,28 @@ class Yahoo:
 
 
 # ───────────────────────── تيليجرام ─────────────────────────
-def tg_send(text, chat=None):
+def tg_send(text, chat=None, reply_to=None):
     """chat=None: إرسال لكل المعرّفات في TELEGRAM_CHAT_ID. أو معرّف واحد محدد."""
     targets = [str(chat)] if chat else TG_CHATS
+    sent_id = None
+    extra = {}
+    if reply_to:
+        extra["reply_parameters"] = json.dumps({"message_id": reply_to, "allow_sending_without_reply": True})
     for cid in targets:
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
                 data={"chat_id": cid, "text": clock.stamped(f"{SYSTEM_TAG}\n{text}"),
-                      "disable_web_page_preview": True},
+                      "disable_web_page_preview": True, **extra},
                 timeout=15,
             )
             if not r.ok:
                 log.warning("تيليجرام رفض الإرسال إلى %s: %s", cid, r.text[:200])
+            else:
+                sent_id = r.json()["result"]["message_id"]
         except Exception:
             log.exception("فشل إرسال رسالة تيليجرام إلى %s", cid)
+    return sent_id
 
 
 # ───────────────────────── أدوات حسابية ─────────────────────────
@@ -1942,7 +1949,8 @@ class Bot:
                     with self.lock:
                         handled = follow.handle(self.follows, chat, text,
                                                 lambda: self.snapshot(last_session=True),
-                                                tg_send, datetime.now(NY))
+                                                tg_send, datetime.now(NY), m.get("message_id"),
+                                                (m.get("reply_to_message") or {}).get("message_id"))
                     if handled:
                         continue
                     if text in flow.WORDS:
