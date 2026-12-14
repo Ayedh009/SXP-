@@ -1,6 +1,4 @@
 """سيناريو عند الطلب: ترسل "كول" أو "بوت" أو "تحليل" ويرد البوت بمستويات قريبة من السعر الحالي."""
-from datetime import timedelta
-
 CALL_WORDS = {"كول", "call", "/call"}
 PUT_WORDS = {"بوت", "put", "/put"}
 BOTH_WORDS = {"تحليل", "سيناريو", "/now"}
@@ -124,7 +122,6 @@ def summary(ns, want, ups, downs):
 def answer(ns, want, asked):
     """asked: وقت رسالتك (نيويورك)."""
     ups, downs = levels(ns)
-    end = ns.last_bar.t + timedelta(minutes=5)
     L = [f"🎯 سيناريو عند طلبك — {asked:%H:%M} نيويورك", "━━━━━━━━━━━━━━"]
     if ns.stale:
         L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d} للتجربة فقط.")
@@ -134,8 +131,6 @@ def answer(ns, want, asked):
           " | ".join(f"{n} {'🟢' if x > 0 else '🔴' if x < 0 else '⚪'}" for n, x in votes(ns)), ""]
     for side in (("CALL", "PUT") if want == "BOTH" else (want,)):
         L += plan(ns, side, ups, downs) + [""]
-    if not ns.stale:
-        L.append(f"🕯 آخر شمعة {ns.last_bar.t:%H:%M} → {end:%H:%M} | عمر البيانات {ns.data_age:.1f} د")
     L.append("⚠️ مستويات للمساعدة على قرارك، مو توصية مضمونة.")
     L += ["━━━━━━━━━━━━━━"] + summary(ns, want, ups, downs)
     return "\n".join(L)

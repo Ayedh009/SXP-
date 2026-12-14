@@ -13,12 +13,14 @@ from types import SimpleNamespace
 import requests
 
 import ask
+import clock
 import flow
 import follow
 import sessions
 import spx_bot as s
 
 s.SYSTEM_TAG = "🌙 نظام الليل (SPX)"
+clock.PRIMARY = "ES=F"      # سطر التوقيت آخر الرسالة من العقود الآجلة
 STATE = "night_state.json"
 START, END = dtime(16, 40), dtime(8, 55)
 MAX_RUN = timedelta(minutes=335)

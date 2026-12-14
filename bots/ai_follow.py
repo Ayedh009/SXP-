@@ -334,7 +334,7 @@ def post(text, reply=None):
     """يرسل ويرجع رقم الرسالة لكل محادثة، ويرد على رسالة الصفقة إذا أعطي رقمها."""
     ids = {}
     for chat in ai_bot.CHATS:
-        body = {"chat_id": chat, "text": f"{ai_bot.SYSTEM_TAG}\n{text}"}
+        body = {"chat_id": chat, "text": ai_bot.clock.stamped(f"{ai_bot.SYSTEM_TAG}\n{text}")}
         if reply and chat in reply:
             body["reply_parameters"] = {"message_id": reply[chat],
                                         "allow_sending_without_reply": True}

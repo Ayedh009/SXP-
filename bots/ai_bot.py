@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import clock
+
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 BOT_TOKEN = os.environ["AI_BOT_TOKEN"].strip()
 CHATS = [c.strip() for c in os.environ["AI_CHAT_ID"].split(",") if c.strip()]
@@ -45,6 +47,7 @@ def save_state(state):
 
 
 def send(text, chat=None):
+    text += clock.footer()
     for c in [chat] if chat else CHATS:
         size = 4000 - len(SYSTEM_TAG) - 1
         for i in range(0, len(text), size):
@@ -73,6 +76,9 @@ def candles(symbol, interval, span):
             continue
         out.append({"t": datetime.fromtimestamp(ts, NY), "o": o, "h": h, "l": l, "c": c,
                     "v": q["volume"][i] or 0})
+    if interval == "5m" and out:
+        clock.note(symbol, out[-1]["t"].timestamp(),
+                   res.get("meta", {}).get("regularMarketTime") or out[-1]["t"].timestamp())
     return out
 
 

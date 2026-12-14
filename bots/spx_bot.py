@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 import ask
+import clock
 import flow
 import follow
 import hero
@@ -168,6 +169,9 @@ class Yahoo:
                         out.append(Candle(
                             datetime.fromtimestamp(t, tz=UTC).astimezone(NY),
                             o, h, l, c, float((q["volume"][i] or 0))))
+                    if interval == "5m" and out:
+                        clock.note(symbol, out[-1].t.timestamp(),
+                                   res.get("meta", {}).get("regularMarketTime") or out[-1].t.timestamp())
                     return out
                 except Exception as e:
                     last_err = e
@@ -200,7 +204,7 @@ def tg_send(text, chat=None):
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                data={"chat_id": cid, "text": f"{SYSTEM_TAG}\n{text}"[:4000],
+                data={"chat_id": cid, "text": clock.stamped(f"{SYSTEM_TAG}\n{text}"),
                       "disable_web_page_preview": True},
                 timeout=15,
             )
@@ -434,9 +438,6 @@ def stamp(ns, t, label="آخر شمعة", full=True):
     second = f"🕒 أُرسلت {sent.strftime('%H:%M:%S')}"
     if is_closed:
         second += f" (بعد إغلاقها بـ {fmt_delay((sent - end).total_seconds())})"
-    age = getattr(ns, "data_age", None)
-    if age is not None:
-        second += f" | عمر البيانات: {age:.1f} د " + ("✅" if age <= 6 else "⚠️ متأخرة")
     return line + "\n" + second
 
 

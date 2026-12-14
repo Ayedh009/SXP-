@@ -3,6 +3,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import requests
 
+import clock as timing
+
 # يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
 SYSTEM_TAG = "🟠 نظام Gemini للشارت"
 MODEL = "gemini-flash-latest"
@@ -41,7 +43,11 @@ def candles(name):
         res = r.json()["chart"]["result"][0]
         q = res["indicators"]["quote"][0]
         rows = zip(res["timestamp"], q["open"], q["high"], q["low"], q["close"])
-    return sorted(x for x in rows if None not in x and x[0] + 300 <= now)
+    out = sorted(x for x in rows if None not in x and x[0] + 300 <= now)
+    if out:
+        timing.PRIMARY = name
+        timing.note(name, out[-1][0])
+    return out
 
 
 def clock(t):
@@ -65,7 +71,7 @@ def gemini(prompt):
 def send(text):
     for chat in os.environ["CHAT_ID"].split(","):
         r = requests.post(f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage",
-                          data={"chat_id": chat.strip(), "text": f"{SYSTEM_TAG}\n{text}"[:4000]}, timeout=30)
+                          data={"chat_id": chat.strip(), "text": timing.stamped(f"{SYSTEM_TAG}\n{text}")}, timeout=30)
         if not r.ok:
             raise RuntimeError(f"Telegram error {r.status_code}")
 
@@ -166,8 +172,7 @@ target: رقم (0 إذا WAIT)"""
             f"🕯️ {a.get('candle', '')}\n\n🎯 {a.get('decision')}: {a.get('entry', '')}")
     if a.get("decision") in ("CALL", "PUT"):
         text += f"\nالوقف: {a.get('stop')} | الهدف: {a.get('target')}"
-    late = int((time.time() - c[-1][0] - 300) / 60)
-    text += f"\n\n{score_text(s)}\n🕒 شمعة {clock(c[-1][0])} شيكاغو | التأخير {late} د"
+    text += f"\n\n{score_text(s)}"
     send(text)
 
     if plan:  # مقارنة خطتك بعد التحليل المستقل
