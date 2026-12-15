@@ -90,6 +90,15 @@ def strong_day_test(five):
         if r["d"] == keys[-1]:
             out.append(f"| {r['m']} | {r['price']:.0f} | {r['close']:.0f} | {'CALL' if r['side'] > 0 else 'PUT'} | "
                        f"{r['dist']:+.1f} | {r['trend']:+d} |")
+    # ── شرط: ما يمر يوم بدون توصية ──
+    block = rules[[n for n, _ in rules].index("يسكت إذا أبعد من 4 ATR ومع المسار الرئيسي")][1]
+    silent = [d for d in keys[1:] if not any(r["d"] == d and block(r) for r in rows)]
+    none_now = [d for d in keys[1:] if not any(r["d"] == d for r in rows)]
+    back = [r for r in rows if r["d"] in silent and r["m"] == min(x["m"] for x in rows if x["d"] == r["d"])]
+    out += ["## أيام بدون توصية", "", f"بدون القاعدة: {len(none_now)} | مع القاعدة: {len(silent)}", "",
+            "| البديل في اليوم الساكت (آخر تنبيه) | توصيات | صح | النقاط |", "|---|---|---|---|",
+            f"| مع اتجاه اليوم | {stat(back, lambda r: -r['side'])} |",
+            f"| التوصية الأصلية | {stat(back, lambda r: r['side'])} |", ""]
     with open("stats/close_forecast_trend.md", "w", encoding="utf-8") as fh:
         fh.write("\n".join(out) + "\n")
 
