@@ -21,7 +21,7 @@ import spx_bot as s
 
 FILE = "muhazzem.json"
 TAG = "🪖 المحزم"
-MODEL = "gemini-flash-latest"
+MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
 CALL_RE = re.compile(r"^\s*(يا\s+)?(ال)?محزم(?!\w)[\s:،,]*")
 PHOTO_FOR = 10 * 60          # صورة بدون كلام تنحفظ هالمدة لين تناديه
 KEEP = 8                     # آخر كم سؤال ورد يتذكرها لكل محادثة
@@ -131,18 +131,30 @@ def gemini(system, history, parts):
         raise RuntimeError("ما فيه مفتاح Gemini")
     contents = [{"role": r, "parts": [{"text": t}]} for q, a in history for r, t in (("user", q), ("model", a))]
     contents.append({"role": "user", "parts": parts})
-    for attempt in range(3):
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-            headers={"x-goog-api-key": key},
-            json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents},
-            timeout=60)
-        if r.ok:
-            out = r.json()["candidates"][0]["content"]["parts"]
-            return "".join(p.get("text", "") for p in out).strip()
-        if r.status_code not in (429, 500, 503) or attempt == 2:
-            raise RuntimeError(f"Gemini {r.status_code}")
-        time.sleep(5 * (attempt + 1))
+    last = "?"
+    for model in MODELS:                       # إذا موديل مشغول نجرب اللي بعده
+        for attempt in range(2):
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": key},
+                    json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents},
+                    timeout=40)
+            except requests.RequestException as e:
+                last = type(e).__name__
+                continue
+            if r.ok:
+                out = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in out).strip()
+                if text:
+                    return text
+                last = "empty"
+                break
+            last = f"{model} {r.status_code}"
+            if r.status_code not in (429, 500, 503):
+                break
+            time.sleep(3)
+    raise RuntimeError(f"Gemini {last}")
 
 
 def reply(message, api, ns, follows, send, now=None):
@@ -172,7 +184,7 @@ def reply(message, api, ns, follows, send, now=None):
         answer = gemini(PERSONA, mine.get("history", []), parts)[:3300]
         mine["history"] = (mine.get("history", []) + [[question + (" [مع صورة]" if pic else ""), answer]])[-KEEP:]
     except Exception as e:
-        print("muhazzem:", type(e).__name__, str(e)[:80] if isinstance(e, RuntimeError) else "")
+        print("muhazzem:", type(e).__name__, str(e)[:120])
         answer = "⏸️ ما قدرت أرد الحين (خدمة التحليل مشغولة أو متعطلة). أعد سؤالك بعد دقيقة."
     save(data)
     send(f"{TAG}\n{answer}", chat, msg_id)
