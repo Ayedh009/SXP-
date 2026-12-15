@@ -1,0 +1,30 @@
+name: Muhazzem Check
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tools/muhazzem_check.py", ".github/workflows/muhazzem-check.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python tools/muhazzem_check.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
+      - run: |
+          git config user.name "muhazzem-check"
+          git config user.email "muhazzem-check@users.noreply.github.com"
+          git add stats/muhazzem_check.md
+          git diff --cached --quiet && exit 0
+          git commit -m "muhazzem check"
+          git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"

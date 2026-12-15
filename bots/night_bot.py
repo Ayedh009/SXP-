@@ -17,6 +17,7 @@ import clock
 import flow
 import follow
 import liquidity
+import muhazzem
 import reports
 import sessions
 import spx_bot as s
@@ -196,6 +197,9 @@ def handle(state, message):
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
     now = datetime.now(s.NY)
+    if muhazzem.wants(message):
+        muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
+        return
     if liquidity.is_command(text):
         ns = snapshot()
         s.tg_send(liquidity.handle(text, ns.price, now) if ns

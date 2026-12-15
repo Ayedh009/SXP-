@@ -45,6 +45,12 @@ jobs:
 
       - uses: actions/cache/restore@v4
         with:
+          path: muhazzem.json
+          key: muhazzem-${{ github.run_id }}
+          restore-keys: muhazzem-
+
+      - uses: actions/cache/restore@v4
+        with:
           path: liquidity.json
           key: liquidity-${{ github.run_id }}
           restore-keys: liquidity-
@@ -53,6 +59,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           TEST_MINUTES: ${{ github.event.inputs.test_minutes }}
       - uses: actions/cache/save@v4
         if: always() && hashFiles('night_state.json') != ''
@@ -64,6 +71,12 @@ jobs:
         with:
           path: follow.json
           key: follow-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('muhazzem.json') != ''
+        with:
+          path: muhazzem.json
+          key: muhazzem-${{ github.run_id }}
 
       - uses: actions/cache/save@v4
         if: always() && hashFiles('liquidity.json') != ''

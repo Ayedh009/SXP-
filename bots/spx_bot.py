@@ -2221,6 +2221,12 @@ class Bot:
                     if chat not in TG_CHATS:
                         continue
                     asking = chat
+                    if muhazzem.wants(m):
+                        with self.lock:
+                            ns = self.snapshot(last_session=True)
+                            held = dict(self.follows)
+                        muhazzem.reply(m, self.api, ns, held, tg_send)
+                        continue
                     if liquidity.is_command(text):
                         self.liquidity_reply(text, chat)
                         continue
@@ -2252,7 +2258,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nالمحزم ... — محلل صارم يناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")
@@ -2280,6 +2286,8 @@ def main():
         until = now.replace(hour=stop.hour, minute=stop.minute, second=0, microsecond=0)
     else:
         until = None                           # تشغيل دائم على خادم عادي
+    global muhazzem
+    import muhazzem
     bot = Bot()
     threading.Thread(target=bot.commands, daemon=True).start()
     tg_send("✅ البوت يعمل الآن. أرسل /report للحصول على تقرير فوري.")
