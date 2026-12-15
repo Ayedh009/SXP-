@@ -2,7 +2,7 @@
 import math
 import os
 import sys
-from datetime import time as dtime
+from datetime import time as dtime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bots"))
 import spx_bot as s  # noqa: E402
@@ -22,6 +22,76 @@ def predictions(price, slope, steps, vwap, atr, levels):
             capped = lv
     magnet = clip(cur + 0.2 * (round(price / 25) * 25 - price))
     return [cur, price, clip(price + mom), price + rev, clip(price - 0.5 * mom), capped, magnet]
+
+
+# ───── يوم الاتجاه القوي: هل نسكت بدل ما نوصي عكسه؟ ─────
+def strong_day_test(five):
+    api = s.Yahoo()
+    hours = api._fetch("^GSPC", "60m", "6mo")
+    daily = api._fetch("^GSPC", "1d", "2y")
+    days = {}
+    for c in five:
+        days.setdefault(c.t.date(), []).append(c)
+    keys = [d for d in sorted(days) if days[d][-1].t.time() >= dtime(15, 55)]
+    rows = []
+    for i, d in enumerate(keys[1:], 1):
+        bars, prev_close = days[d], days[keys[i - 1]][-1].c
+        for minutes in (30, 20, 15, 10):
+            seen = [c for c in bars if c.t.hour * 60 + c.t.minute + 5 <= 960 - minutes]
+            price = seen[-1].c
+            atr = s.atr([c for c in five if c.t <= seen[-1].t][-60:])
+            _, vwap = s.control_series(seen)
+            pred = predictions(price, s.slope([c.c for c in seen][-6:]), minutes / 5, vwap, atr, [])[0]
+            if minutes == 30:                       # مثل البوت: بدون زخم
+                pred = price + 0.15 * (vwap - price)
+                lim = 1.5 * atr * math.sqrt(6)
+                pred = max(price - lim, min(price + lim, pred))
+            if abs(pred - price) <= s.CLOSE_THR[minutes] * atr:
+                continue                            # البوت ما يعطي توصية
+            now = seen[-1].t + timedelta(minutes=5)
+            tr = s.main_trend([c for c in hours if c.t < now], daily, now)
+            rows.append({"d": d, "m": minutes, "side": 1 if pred > price else -1,
+                         "move": bars[-1].c - price, "dist": (price - vwap) / atr,
+                         "day": (price / prev_close - 1) * 100, "trend": tr["dir"] if tr else 0,
+                         "price": price, "close": bars[-1].c})
+
+    def against_far(r, k):                          # السعر بعيد عن المتوسط والتوصية ترجّعه له
+        return abs(r["dist"]) > k and r["side"] * r["dist"] < 0
+
+    rules = [("الحالية (بدون تغيير)", lambda r: r["side"])]
+    for k in (2, 4, 6):
+        rules.append((f"يسكت إذا السعر أبعد من {k} ATR", lambda r, k=k: 0 if against_far(r, k) else r["side"]))
+        rules.append((f"يعكس التوصية إذا أبعد من {k} ATR", lambda r, k=k: -r["side"] if against_far(r, k) else r["side"]))
+        rules.append((f"يسكت إذا أبعد من {k} ATR ومع المسار الرئيسي",
+                      lambda r, k=k: 0 if against_far(r, k) and r["trend"] * r["dist"] > 0 else r["side"]))
+    for x in (0.5, 1.0):
+        rules.append((f"يسكت إذا التوصية عكس يوم تحرك {x}%+",
+                      lambda r, x=x: 0 if abs(r["day"]) >= x and r["side"] * r["day"] < 0 else r["side"]))
+    rules.append(("يسكت إذا التوصية عكس المسار الرئيسي", lambda r: 0 if r["side"] * r["trend"] < 0 else r["side"]))
+
+    def stat(part, rule):
+        got = [rule(r) * r["move"] for r in part if rule(r)]
+        if not got:
+            return "0 | - | -"
+        return f"{len(got)} | {100 * sum(x > 0 for x in got) / len(got):.0f}% | {sum(got) / len(got):+.1f}"
+
+    cut = keys[len(keys) * 2 // 3]
+    groups = [("كل التنبيهات", rows), ("أول ثلثين", [r for r in rows if r["d"] < cut]),
+              ("آخر ثلث", [r for r in rows if r["d"] >= cut])]
+    groups += [(f"باقي {m} دقيقة", [r for r in rows if r["m"] == m]) for m in (30, 20, 15, 10)]
+    out = ["# توقع الإغلاق في يوم الاتجاه القوي", "",
+           f"{len(keys) - 1} يوم، {keys[1]} إلى {keys[-1]}. «النقاط» = متوسط حركة السعر للإغلاق باتجاه التوصية.", ""]
+    for title, part in groups:
+        out += [f"## {title}", "", "| القاعدة | توصيات | صح | النقاط |", "|---|---|---|---|"]
+        out += [f"| {n} | {stat(part, rule)} |" for n, rule in rules]
+        out.append("")
+    out += ["## آخر يوم", "", "| باقي | السعر | الإغلاق | التوصية | البعد عن المتوسط ATR | المسار |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        if r["d"] == keys[-1]:
+            out.append(f"| {r['m']} | {r['price']:.0f} | {r['close']:.0f} | {'CALL' if r['side'] > 0 else 'PUT'} | "
+                       f"{r['dist']:+.1f} | {r['trend']:+d} |")
+    with open("stats/close_forecast_trend.md", "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
 
 
 def main():
@@ -62,6 +132,7 @@ def main():
             out.append("")
     with open("stats/close_forecast.md", "w", encoding="utf-8") as fh:
         fh.write("\n".join(out) + "\n")
+    strong_day_test(five)
 
 
 if __name__ == "__main__":
