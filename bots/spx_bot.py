@@ -260,73 +260,99 @@ def bias_text(b):
     return {1: "صاعد 🟢", -1: "هابط 🔴", 0: "محايد ⚪"}[b]
 
 
-def trend_4h(hours, now, k=2):
-    """المسار الرئيسي على 4 ساعات بالقمم والقيعان.
-    هابط بعد الإغلاق تحت آخر قاع، ويبقى هابط (حتى أثناء التصحيح) إلى أن يُغلق فوق آخر قمة.
-    يعتمد على شموع الساعة المغلقة فقط. يرجع None إذا ما فيه كسر واضح."""
-    done = [c for c in hours if OPEN <= c.t.time() < CLOSE and
-            (c.t + timedelta(hours=1) <= now or c.t.date() < now.date() or now.time() >= CLOSE)]
-    bars, key = [], None                     # [أعلى، أدنى، إغلاق]
-    for c in done:
+def group_4h(hours):
+    out, key = [], None
+    for c in hours:
         kk = (c.t.date(), (c.t.hour * 60 + c.t.minute - 570) // 240)
         if kk != key:
-            bars.append([c.h, c.l, c.c])
+            out.append(Candle(c.t, c.o, c.h, c.l, c.c, c.v))
             key = kk
         else:
-            b = bars[-1]
-            b[0], b[1], b[2] = max(b[0], c.h), min(b[1], c.l), c.c
-    bars = bars[-120:]
-    hi = lo = None                           # (رقم الشمعة، السعر)
-    state = 0
-    for i, b in enumerate(bars):
+            b = out[-1]
+            b.h, b.l, b.c = max(b.h, c.h), min(b.l, c.l), c.c
+    return out
+
+
+def main_trend(hours, daily, now, k=2):
+    """المسار الرئيسي: اليومي و4 ساعات متفقين (أفضل ما طلع في اختبار السنتين مع الساعة).
+    منطقة التصحيح فيبوناتشي بين آخر قمة وقاع على 4 ساعات، ويلغى المسار بإغلاق ساعة
+    خلف القمة (للهابط) أو القاع (للصاعد). يعتمد على الشموع المغلقة فقط.
+    يرجع dir = 0 إذا المسار غير واضح."""
+    done = [c for c in hours if OPEN <= c.t.time() < CLOSE and
+            (c.t + timedelta(hours=1) <= now or c.t.date() < now.date() or now.time() >= CLOSE)]
+    if not done:
+        return None
+    last_day = done[-1].t.date()
+    today = [c for c in done if c.t.date() == last_day]
+    days = [c for c in daily if c.t.date() < last_day][-150:]
+    days.append(Candle(today[0].t, today[0].o, max(c.h for c in today),
+                       min(c.l for c in today), today[-1].c, 0.0))
+    four = group_4h(done[-500:])
+    e1, e4, ed = htf_bias(done[-120:]), htf_bias(four[-120:]), htf_bias(days[-120:])
+    if not ed or ed != e4:
+        return {"dir": 0, "why": "اليومي و4 ساعات مختلفين"}
+
+    bars = four[-120:]
+    hi = lo = None                              # (رقم الشمعة، السعر)
+    highs, lows = [], []
+    for i in range(len(bars)):
         j = i - k
         if j >= k:
             win = bars[j - k:i + 1]
-            if bars[j][0] >= max(x[0] for x in win):
-                hi = (j, bars[j][0])
-            if bars[j][1] <= min(x[1] for x in win):
-                lo = (j, bars[j][1])
-        if hi and b[2] > hi[1]:
-            state = 1
-        elif lo and b[2] < lo[1]:
-            state = -1
-    pivot = hi if state < 0 else lo
-    if not state or not pivot:
-        return None
-    flip = pivot[1]                          # كسرها يقلب المسار
+            if bars[j].h >= max(x.h for x in win):
+                hi = (j, bars[j].h)
+                highs.append(bars[j].h)
+            if bars[j].l <= min(x.l for x in win):
+                lo = (j, bars[j].l)
+                lows.append(bars[j].l)
+    down = ed < 0
+    pivot = hi if down else lo
+    if not pivot:
+        return {"dir": 0, "why": "ما فيه قمة وقاع واضحين"}
+    flip, price = pivot[1], done[-1].c
+    if (price > flip) if down else (price < flip):
+        return {"dir": 0, "why": f"انكسرت {'آخر قمة' if down else 'آخر قاع'} {f(flip)}"}
     after = bars[pivot[0]:]
-    end = min(x[1] for x in after) if state < 0 else max(x[0] for x in after)
-    a, b = end + 0.5 * (flip - end), end + 0.618 * (flip - end)
-    return {"dir": state, "flip": flip, "zlo": min(a, b), "zhi": max(a, b)}
+    end = min(x.l for x in after) if down else max(x.h for x in after)
+    fib = [end + r * (flip - end) for r in (0.382, 0.5, 0.618)]
+    # دعم سابق انكسر وصار مقاومة (أو العكس)، أقرب واحد للسعر
+    if down:
+        old = [x for x in lows if price < x < flip]
+        retest = min(old) if old else None
+    else:
+        old = [x for x in highs if flip < x < price]
+        retest = max(old) if old else None
+    return {"dir": ed, "strong": e1 == ed, "flip": flip, "f382": fib[0],
+            "zlo": min(fib[1], fib[2]), "zhi": max(fib[1], fib[2]), "retest": retest}
 
 
 def trend_text(tr, side, price):
-    """وصف الإشارة بالنسبة للمسار: مع المسار، أو صفقة تصحيح."""
-    if not tr:
-        return "🧭 المسار على 4 ساعات: غير واضح"
+    """وصف الإشارة بالنسبة للمسار: مع المسار، أو صفقة تصحيح. side=None للتقرير."""
+    if not tr or not tr["dir"]:
+        why = f" ({tr['why']})" if tr else ""
+        return f"🧭 المسار الرئيسي: غير واضح{why}"
     down = tr["dir"] < 0
     name = "هابط 🔴" if down else "صاعد 🟢"
+    power = "قوي: الساعة و4 ساعات واليومي معه" if tr["strong"] else "الساعة مو معه: تصحيح أو تذبذب"
     zone = f"{f(tr['zlo'])} – {f(tr['zhi'])}"
     flip = f"إغلاق ساعة {'فوق' if down else 'تحت'} {f(tr['flip'])}"
+    levels = (f"📐 فيبوناتشي: 38.2% عند {f(tr['f382'])} | منطقة 50-61.8%: {zone}")
+    if tr["retest"] is not None:
+        levels += (f"\n📌 إعادة اختبار: {f(tr['retest'])} "
+                   f"({'دعم سابق صار مقاومة' if down else 'مقاومة سابقة صارت دعم'})")
     in_zone = tr["zlo"] <= price <= tr["zhi"]
     past = price > tr["zhi"] if down else price < tr["zlo"]
-    if side is None:                         # للتقرير
-        return (f"🧭 المسار الرئيسي (4 ساعات): {name}\n"
-                f"📍 منطقة ارتداد التصحيح: {zone}\n"
-                f"🔁 تغير المسار فقط عند {flip}")
-    if (side == "CALL") != down:             # مع المسار
-        out = (f"✅ مع المسار الرئيسي (4 ساعات {name})\n"
-               f"🔁 تغير المسار فقط عند {flip}")
-        if in_zone:
-            out += f"\n📍 السعر في منطقة ارتداد التصحيح ({zone})"
-        return out
-    out = (f"🔄 صفقة تصحيح — عكس المسار الرئيسي (4 ساعات {name}) ⚠️ مخاطرتها أعلى\n"
-           f"📍 منطقة ممكن ينتهي فيها التصحيح ويكمل {'النزول' if down else 'الصعود'}: {zone}\n"
-           f"🔁 تغير المسار فقط عند {flip}")
+    if side is None:
+        head = f"🧭 المسار الرئيسي: {name} ({power})"
+    elif (side == "CALL") != down:
+        head = f"✅ مع المسار الرئيسي: {name} ({power})"
+    else:
+        head = f"🔄 صفقة تصحيح — عكس المسار الرئيسي {name} ⚠️"
+    out = f"{head}\n{levels}\n🔁 يلغى المسار عند {flip}"
     if in_zone:
-        out += "\n⛔ السعر داخل المنطقة الآن، ممكن التصحيح انتهى"
+        out += "\n📍 السعر الآن في منطقة 50-61.8%، ممكن التصحيح ينتهي هنا"
     elif past:
-        out += "\n❗ السعر تعدى المنطقة، راقب نقطة تغير المسار"
+        out += "\n❗ السعر تعدى منطقة 61.8%، راقب نقطة إلغاء المسار"
     return out
 
 
@@ -813,7 +839,8 @@ class Bot:
         h.h4 = self.api.candles(SPX_EPIC, "HOUR_4", 120)
         h.trend = None
         try:
-            h.trend = trend_4h(self.api._fetch(SPX_EPIC, "60m", "3mo"), datetime.now(NY))
+            h.trend = main_trend(self.api._fetch(SPX_EPIC, "60m", "3mo"),
+                                 self.api._fetch(SPX_EPIC, "1d", "1y"), datetime.now(NY))
             self.check_trend_change(h.trend)
         except Exception:
             log.warning("تعذر حساب المسار")
@@ -829,17 +856,14 @@ class Bot:
         return h
 
     def check_trend_change(self, tr):
-        """تنبيه لما ينقلب المسار الرئيسي على 4 ساعات."""
-        if not tr:
+        """تنبيه لما ينقلب المسار الرئيسي من صاعد لهابط أو العكس."""
+        if not tr or not tr["dir"]:
             return
         old, self.trend_dir = self.trend_dir, tr["dir"]
         if not old or old == tr["dir"]:
             return
-        down = tr["dir"] < 0
-        self.q(f"🔁 تغير المسار الرئيسي (4 ساعات)\n"
-               f"صار {'هابط 🔴 بعد كسر آخر قاع' if down else 'صاعد 🟢 بعد كسر آخر قمة'}\n"
-               f"منطقة ارتداد التصحيح الجديدة: {f(tr['zlo'])} – {f(tr['zhi'])}\n"
-               f"يرجع ينقلب بإغلاق ساعة {'فوق' if down else 'تحت'} {f(tr['flip'])}")
+        self.q("🔁 تغير المسار الرئيسي (اليومي و4 ساعات)\n" +
+               trend_text(tr, None, self.api._fetch(SPX_EPIC, "5m", "1d")[-1].c))
 
     # ---- سياق QQQ و SPY ----
     def market_ctx(self):
