@@ -146,7 +146,7 @@ def stat(rs):
     return f"{len(rs)} | {wins / len(rs) * 100:.0f}% | {sum(rs) / len(rs):+.2f} | {sum(rs):+.1f}"
 
 
-def main():
+def bots_section():
     mk = Market()
     m5 = mk.m5
     index = {d: i for i, d in enumerate(mk.m5t)}
@@ -208,6 +208,158 @@ def main():
     text = "\n".join(out) + "\n"
     open("stats/trend_backtest.md", "w", encoding="utf-8").write(text)
     print(text)
+
+
+# ───── دقة المسار على سنتين: لليوم وللأسبوع ─────
+def pivots_trend(cs, k=2):
+    return break_trend(cs[-120:], k)
+
+
+def read_trends(hours, days, day_bars):
+    """كل طريقة تقرأ المسار من البيانات المعروفة لحظتها فقط.
+    hours: شموع ساعة حتى الآن، days: الأيام المكتملة، day_bars: ساعات اليوم الحالي"""
+    price = hours[-1][4]
+    today = (day_bars[0][0], day_bars[0][1], max(x[2] for x in day_bars),
+             min(x[3] for x in day_bars), price)
+    daily = days[-150:] + [today]
+    four = group(hours[-500:], 240)
+    sign = lambda x: 1 if x > 0 else (-1 if x < 0 else 0)
+    prev = days[-1]
+    week = today[0].isocalendar()[:2]
+    wk = [x for x in days[-6:] if x[0].isocalendar()[:2] == week]
+    week_open = wk[0][1] if wk else today[1]
+    e1, e4, ed = ema_trend(hours), ema_trend(four), ema_trend(daily)
+    s4, sd = pivots_trend(four), pivots_trend(daily)
+    above_open = sign(price - today[1])
+    return {"متوسط الساعة": e1,
+            "متوسط 4 ساعات": e4,
+            "متوسط اليومي": ed,
+            "قمم/قيعان 4 ساعات": s4,
+            "قمم/قيعان يومي": sd,
+            "فوق/تحت إغلاق أمس": sign(price - prev[4]),
+            "فوق/تحت افتتاح اليوم": above_open,
+            "فوق/تحت افتتاح الأسبوع": sign(price - week_open),
+            "كسر قمة/قاع أمس": 1 if price > prev[2] else (-1 if price < prev[3] else 0),
+            "اليومي و4 ساعات متفقين": ed if ed == e4 else 0,
+            "4 ساعات وافتتاح اليوم متفقين": e4 if e4 == above_open else 0,
+            "اليومي وافتتاح اليوم متفقين": ed if ed == above_open else 0,
+            "الساعة و4 ساعات واليومي متفقين": e1 if e1 == e4 == ed else 0}
+
+
+def corrections(hours):
+    """كم وصل عمق التصحيح (نسبة فيبوناتشي من الموجة) قبل ما يكمل المسار؟"""
+    four = group(hours, 240)
+    depths, flips = [], 0
+    state, start, end, bounce, hi, lo = 0, None, None, None, None, None
+    for i, b in enumerate(four):
+        j = i - 2
+        if j >= 2:
+            win = four[j - 2:i + 1]
+            if four[j][2] >= max(x[2] for x in win):
+                hi = four[j][2]
+            if four[j][3] <= min(x[3] for x in win):
+                lo = four[j][3]
+        new = 1 if hi and b[4] > hi else (-1 if lo and b[4] < lo else state)
+        if new != state:
+            if state and bounce is not None and abs(bounce - end) > 0.2 * abs(start - end):
+                flips += 1
+            state = new
+            start = lo if new == 1 else hi
+            end, bounce = (b[2] if new == 1 else b[3]), None
+            continue
+        if not state or start is None:
+            continue
+        ext = b[2] if state == 1 else b[3]
+        back = b[3] if state == 1 else b[2]
+        if (ext - end) * state > 0:                      # قمة/قاع جديد
+            if bounce is not None and start != end:
+                d = (end - bounce) / (end - start)
+                if d > 0.2:
+                    depths.append(d)
+                    start = bounce
+            end, bounce = ext, None
+        elif bounce is None or (back - bounce) * state < 0:
+            bounce = back
+    return depths, flips
+
+
+def accuracy_section():
+    hours = fetch("60m", "730d")
+    r = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC",
+                     params={"interval": "1d", "range": "5y"},
+                     headers={"User-Agent": "Mozilla/5.0"}, timeout=30).json()["chart"]["result"][0]
+    q = r["indicators"]["quote"][0]
+    daily = [(datetime.fromtimestamp(t, NY), o, h, l, c) for t, o, h, l, c in
+             zip(r["timestamp"], q["open"], q["high"], q["low"], q["close"]) if None not in (o, h, l, c)]
+    by_day = {}
+    for i, b in enumerate(hours):
+        by_day.setdefault(b[0].date(), []).append(i)
+    dates = sorted(by_day)
+    closes = [hours[by_day[d][-1]][4] for d in dates]
+    rows, di = [], 0                                     # (اليوم، القراءات، حركة اليوم، حركة الأسبوع)
+    for n, d in enumerate(dates[30:], 30):
+        while di < len(daily) and daily[di][0].date() < d:
+            di += 1
+        idx = by_day[d]
+        for pos in range(min(5, len(idx) - 1)):
+            i = idx[pos]
+            price = hours[i][4]
+            rest = hours[i + 1:idx[-1] + 1]
+            day_move = (rest[-1][4] - price, max(x[2] for x in rest) - price, price - min(x[3] for x in rest))
+            week_move = None
+            if n + 5 < len(dates):
+                fut = hours[i + 1:by_day[dates[n + 5]][-1] + 1]
+                week_move = (closes[n + 5] - price, max(x[2] for x in fut) - price, price - min(x[3] for x in fut))
+            v = read_trends(hours[max(0, i - 599):i + 1], daily[:di], [hours[k] for k in idx[:pos + 1]])
+            rows.append((d, v, day_move, week_move))
+    mid = dates[len(dates) // 2]
+    out = ["# دقة تحديد المسار (سنتين)", "", f"{dates[30]} إلى {dates[-1]}، قراءة كل ساعة.",
+           "«الدقة المتوازنة» = متوسط دقة الصاعد ودقة الهابط (50% = مثل رمي العملة).",
+           "«مع/عكس» = متوسط أقصى حركة بالنقاط مع المسار وضده.", ""]
+
+    def pct(x):
+        return "-" if x is None else f"{x * 100:.0f}%"
+
+    def balanced(sel, col):
+        acc = []
+        for side in (1, -1):
+            m = [(x[col][0] * side) > 0 for x in sel if x[1] == side]
+            acc.append(sum(m) / len(m) if m else None)
+        return acc, (sum(acc) / 2 if None not in acc else None)
+
+    for title, col in (("باقي اليوم", 2), ("خلال 5 أيام", 3)):
+        out += [f"## {title}", "",
+                "| الطريقة | قراءات | دقة الصاعد | دقة الهابط | المتوازنة | مع / عكس | النصف الأول | النصف الثاني |",
+                "|---|---|---|---|---|---|---|---|"]
+        for name in rows[0][1]:
+            sel = [(x[0], x[1][name], x[2], x[3]) for x in rows if x[1][name] and x[col] is not None]
+            (up, down), bal = balanced(sel, col)
+            fav = sum(x[col][1] if x[1] == 1 else x[col][2] for x in sel) / len(sel)
+            adv = sum(x[col][2] if x[1] == 1 else x[col][1] for x in sel) / len(sel)
+            h1 = balanced([x for x in sel if x[0] < mid], col)[1]
+            h2 = balanced([x for x in sel if x[0] >= mid], col)[1]
+            out.append(f"| {name} | {len(sel)} | {pct(up)} | {pct(down)} | {pct(bal)} | "
+                       f"{fav:.0f} / {adv:.0f} | {pct(h1)} | {pct(h2)} |")
+        base = [x for x in rows if x[col] is not None]
+        out += ["", f"مرجع: السوق أغلق أعلى في {pct(sum(x[col][0] > 0 for x in base) / len(base))} من القراءات.", ""]
+
+    depths, flips = corrections(hours)
+    n = len(depths) + flips
+    out += ["## عمق التصحيح على 4 ساعات (فيبوناتشي)", "",
+            f"{n} تصحيح: {len(depths)} أكمل بعده المسار، {flips} انقلب فيه المسار.", "",
+            "| وين انتهى التصحيح قبل ما يكمل | العدد | النسبة من اللي كملوا |", "|---|---|---|"]
+    for name, a, b in (("أقل من 38.2%", 0, .382), ("38.2% - 50%", .382, .5), ("50% - 61.8%", .5, .618),
+                       ("61.8% - 78.6%", .618, .786), ("أكثر من 78.6%", .786, 99)):
+        c = sum(a <= x < b for x in depths)
+        out.append(f"| {name} | {c} | {pct(c / max(len(depths), 1))} |")
+    text = "\n".join(out) + "\n"
+    open("stats/trend_accuracy.md", "w", encoding="utf-8").write(text)
+    print(text)
+
+
+def main():
+    accuracy_section()
+    bots_section()
 
 
 if __name__ == "__main__":

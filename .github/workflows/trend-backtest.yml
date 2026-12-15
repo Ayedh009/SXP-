@@ -23,7 +23,7 @@ jobs:
         run: |
           git config user.name "backtest-bot"
           git config user.email "backtest-bot@users.noreply.github.com"
-          git add stats/trend_backtest*
+          git add stats/trend_backtest* stats/trend_accuracy.md
           git diff --cached --quiet && exit 0
           git commit -m "trend backtest result"
           for i in 1 2 3 4 5; do
