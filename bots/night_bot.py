@@ -16,6 +16,7 @@ import ask
 import clock
 import flow
 import follow
+import liquidity
 import reports
 import sessions
 import spx_bot as s
@@ -194,6 +195,11 @@ def handle(state, message):
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
     now = datetime.now(s.NY)
+    if liquidity.is_command(text):
+        ns = snapshot()
+        s.tg_send(liquidity.handle(text, ns.price, now) if ns
+                  else "⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+        return
     if follow.handle(state["follows"], chat, text, snapshot, s.tg_send, now, message.get("message_id"),
                      (message.get("reply_to_message") or {}).get("message_id")):
         return
@@ -228,6 +234,10 @@ def handle(state, message):
 def main():
     now = datetime.now(s.NY)
     test = os.getenv("TEST_MINUTES")
+    # بوت النهار يشغلنا قبل بداية الوقت بدقايق، فننتظر
+    while not test and not in_window(now) and in_window(now + timedelta(minutes=30)):
+        time.sleep(30)
+        now = datetime.now(s.NY)
     if not test and not in_window(now):
         print("خارج وقت الليل")
         return

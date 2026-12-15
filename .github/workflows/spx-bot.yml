@@ -19,6 +19,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   run:
@@ -50,6 +51,12 @@ jobs:
           key: follow-${{ github.run_id }}
           restore-keys: follow-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: liquidity.json
+          key: liquidity-${{ github.run_id }}
+          restore-keys: liquidity-
+
       - name: Run bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -70,6 +77,12 @@ jobs:
           path: follow.json
           key: follow-${{ github.run_id }}
 
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('liquidity.json') != ''
+        with:
+          path: liquidity.json
+          key: liquidity-${{ github.run_id }}
+
       - name: Save stats (trade and prediction logs)
         if: always()
         run: |
@@ -85,6 +98,16 @@ jobs:
               sleep 10
             done
             exit 1
+          fi
+
+      # يشغل بوت الليل بدون انتظار مواعيد GitHub
+      - name: Start night bot
+        if: always() && !github.event.inputs.test_minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(python tools/chain_night.py)" = "yes" ]; then
+            gh workflow run night-bot.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}"
           fi
 
       - name: Failure alert

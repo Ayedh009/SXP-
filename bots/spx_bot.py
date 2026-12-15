@@ -40,6 +40,7 @@ import ask
 import clock
 import flow
 import follow
+import liquidity
 import hero
 import reports
 
@@ -360,7 +361,7 @@ def trend_text(tr, side, price):
 
 def pred_ver(alert):
     """نسخة معادلة توقع الإغلاق لكل تنبيه، عشان ما نخلط نتائج القديم بالجديد."""
-    return PRED_VER_30 if str(alert) == "30" else MODEL_VER
+    return (PRED_VER_30 if str(alert) == "30" else MODEL_VER) + "t"    # t: قاعدة يوم الاتجاه
 
 
 def slope(vals):
@@ -1203,10 +1204,30 @@ class Bot:
         else:
             rec, side = "لا ميل واضح — يُفضّل الانتظار ⚪", "NONE"
 
+        # يوم الاتجاه القوي: السعر أبعد من 4 ATR عن المتوسط ومع المسار الرئيسي = لا توصية عكسه
+        note = None
+        tr = getattr(ns, "trend", None)
+        dist = (ns.price - ns.vwap) / ns.atr5 if ns.atr5 else 0.0
+        against = (side != "NONE" and abs(dist) > 4 and tr is not None and tr["dir"] * dist > 0
+                   and (1 if side == "CALL" else -1) * dist < 0)
+        if against:
+            rec, side = "يوم اتجاه قوي، ما أوصي بعكسه ⚪", "NONE"
+        # ما يمر يوم بدون توصية: آخر تنبيه يعطي توصية مع اتجاه اليوم
+        given = any(p["side"] != "NONE" and p["t"].date() == ns.now.date() for p in self.preds)
+        if minutes_left == min(CLOSE_THR) and side == "NONE" and not given and dist:
+            side = "CALL" if dist > 0 else "PUT"
+            rec = f"{side} {'🟢' if side == 'CALL' else '🔴'} (مع اتجاه اليوم، ضعيفة)"
+            note = "ℹ️ ما طلعت توصية قبلها اليوم، فهذي مع اتجاه السعر عن متوسط اليوم وليست من توقع الإغلاق."
+
         ks = None
         if side != "NONE":
-            ks = strike_levels(side, ns.price, pred, ns.atr5, minutes_left)
+            # في توصية الاتجاه نحسب الاسترايك من السعر الحالي، لأن توقع الإغلاق عكسها
+            ks = strike_levels(side, ns.price, ns.price if note else pred, ns.atr5, minutes_left)
         cside = side if side != "NONE" else None
+        if note:
+            pred, diff = ns.price, 0.0
+        liq = liquidity.load(ns.now)
+        extra = ([note] if note else []) + (["", "💧 سيولتك اليوم:", *liquidity.lines(liq, ns.price)] if liq else [])
 
         if minutes_left in CLOSE_SHORT:
             L = [
@@ -1215,7 +1236,7 @@ class Bot:
                 f"السعر الحالي: {f(ns.price)}",
                 f"المتوقع للإغلاق: {f(pred)} ({diff:+.2f} نقطة)",
                 f"التوصية: {rec}",
-            ]
+            ] + extra
             if ks:
                 L += [""] + strike_lines(side, ns.price, ks)
             cb = self.ctx_block(ns, cside, compact=True)
@@ -1234,7 +1255,7 @@ class Bot:
                 f"السعر المتوقع للإغلاق: {f(pred)}  ({diff:+.2f} نقطة)",
                 f"أقرب سيولة: قمة اليوم {f(ns.day_high)} | قاع اليوم {f(ns.day_low)}",
                 f"التوصية: {rec}",
-            ]
+            ] + extra
             if ks:
                 L += [""] + strike_lines(side, ns.price, ks)
             cb = self.ctx_block(ns, cside)
@@ -2060,6 +2081,7 @@ class Bot:
                         if complete or now >= due + timedelta(minutes=8):
                             self.fired.add(key)
                             self.end_of_day(ns)
+                            self.liquidity_log(ns)
                     continue
                 if due <= now < due + timedelta(minutes=5):
                     self.fired.add(key)
@@ -2090,6 +2112,35 @@ class Bot:
         return flow.read(bars, ns.atr5)
 
     # ---- الأوامر اليدوية ----
+    def liquidity_reply(self, text, chat):
+        with self.lock:
+            ns = self.snapshot(last_session=True)
+        if not ns:
+            tg_send("⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+            return
+        tg_send(liquidity.handle(text, ns.price, datetime.now(NY)), chat)
+
+    def liquidity_log(self, ns):
+        """نهاية اليوم: أي مستويات السيولة وصلها السعر بعد ما أرسلتها."""
+        data = liquidity.load(ns.now)
+        if not data or data["date"] != str(ns.now.date()):
+            return
+        sent = datetime.fromisoformat(data["sent"])
+        bars = [c for c in ns.closed if c.t.date() == ns.now.date() and c.t + timedelta(minutes=5) > sent
+                and OPEN <= c.t.time() < CLOSE]
+        if not bars:
+            return
+        hi, lo = max(c.h for c in bars), min(c.l for c in bars)
+        out = ["💧 نتيجة السيولة اليوم"]
+        for side, key in (("CALL", "calls"), ("PUT", "puts")):
+            for level in data[key]:
+                hit = hi >= level if side == "CALL" else lo <= level
+                out.append(f"{'✅ وصلها' if hit else '❌ ما وصلها'}: {level} {'كول' if side == 'CALL' else 'بوت'}")
+                csv_append(os.path.join(os.path.dirname(ASK_CSV), "liquidity.csv"),
+                           ["date", "side", "level", "reached"],
+                           {"date": data["date"], "side": side, "level": level, "reached": int(hit)})
+        tg_send("\n".join(out))
+
     def ask_reply(self, want, chat, sent_at):
         asked = datetime.fromtimestamp(sent_at, NY) if sent_at else datetime.now(NY)
         with self.lock:
@@ -2170,6 +2221,9 @@ class Bot:
                     if chat not in TG_CHATS:
                         continue
                     asking = chat
+                    if liquidity.is_command(text):
+                        self.liquidity_reply(text, chat)
+                        continue
                     want = ask.parse(text)
                     with self.lock:
                         handled = follow.handle(self.follows, chat, text,
@@ -2198,7 +2252,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

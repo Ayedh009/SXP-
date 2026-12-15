@@ -12,6 +12,10 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+  actions: write
+
 concurrency:
   group: night-bot
   cancel-in-progress: false
@@ -39,6 +43,12 @@ jobs:
           key: follow-${{ github.run_id }}
           restore-keys: follow-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: liquidity.json
+          key: liquidity-${{ github.run_id }}
+          restore-keys: liquidity-
+
       - run: python -u bots/night_bot.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -54,3 +64,19 @@ jobs:
         with:
           path: follow.json
           key: follow-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('liquidity.json') != ''
+        with:
+          path: liquidity.json
+          key: liquidity-${{ github.run_id }}
+
+      # يشغل بوت الليل بدون انتظار مواعيد GitHub
+      - name: Start night bot
+        if: success() && !github.event.inputs.test_minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(python tools/chain_night.py)" = "yes" ]; then
+            gh workflow run night-bot.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}"
+          fi
