@@ -64,7 +64,8 @@ def merge_live(es, live, now):
     if len(both) < 6:
         return None
     off = statistics.median(a.c - b.c for a, b in both)
-    if abs(off) > 40:           # فرق غير طبيعي، ما نعتمد عليه
+    # بعد تبديل عقد ES يصير الفرق 60 إلى 70 نقطة وهذا طبيعي، المهم يكون ثابت
+    if abs(off) > 150 or statistics.median(abs(a.c - b.c - off) for a, b in both) > 6:
         return None
     # فوليوم المصدر اللحظي صغير، نكبره لمقياس ES
     scale = sum(b.v for _, b in both) / (sum(a.v for a, _ in both) or 1)
