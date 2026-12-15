@@ -91,6 +91,8 @@ ASK_CSV = os.path.join(STATS_DIR, "asks.csv")
 # يظهر في أول كل رسالة حتى تعرف أي نظام أرسلها
 SYSTEM_TAG = "🔵 نظام SPX الأساسي"
 LOOP_SECONDS = 45          # دورة المراقبة
+CANDLE_WARN_MIN = 2        # تنبيه قبل إغلاق الشمعة بكم دقيقة
+CANDLE_FRAMES = ((15, "ربع ساعة"), (60, "ساعة"), (240, "4 ساعات"))
 HEAVY_REFRESH = 600        # تحديث البيانات الثقيلة كل 10 دقائق
 SIGNAL_COOLDOWN_MIN = 30   # أقل فاصل بين إشارتي أوردربلوك/فجوة في نفس الاتجاه
 ERROR_ALERT_GAP = 1800     # أقل فاصل (ثانية) بين تنبيهي عطل متشابهين
@@ -712,6 +714,7 @@ SIGMA_RESULT_AR = {"HIT": "حققت الحركة المتوقعة ✅", "MISS": 
 class Bot:
     def __init__(self):
         self.trend_dir = 0
+        self.candle_seen = set()
         self.api = Yahoo()
         self.lock = threading.Lock()
         self.heavy = None
@@ -749,6 +752,7 @@ class Bot:
                 "day": str(self.day), "count": self.count,
                 "fired": [[str(d), h, m] for d, h, m in self.fired],
                 "trend_dir": self.trend_dir,
+                "candle_seen": list(self.candle_seen),
                 "signaled": list(self.signaled), "touched": list(self.touched),
                 "fvg_seen": list(self.fvg_seen),
                 "cross_seen": [t.isoformat() for t in self.cross_seen],
@@ -779,6 +783,7 @@ class Bot:
             if d.get("day") != str(today):
                 return
             self.day, self.count = today, d["count"]
+            self.candle_seen = set(d.get("candle_seen", []))
             self.fired = {(datetime.fromisoformat(a).date(), h, m) for a, h, m in d["fired"]}
             self.signaled, self.touched = set(d["signaled"]), set(d["touched"])
             self.fvg_seen = set(d["fvg_seen"])
@@ -864,6 +869,84 @@ class Bot:
             return
         self.q("🔁 تغير المسار الرئيسي (اليومي و4 ساعات)\n" +
                trend_text(tr, None, self.api._fetch(SPX_EPIC, "5m", "1d")[-1].c))
+
+    # ---- تنبيه قبل إغلاق شموع ربع ساعة / ساعة / 4 ساعات ----
+    def check_candle_close(self, ns):
+        """قبل الإغلاق بدقيقتين: المستويات اللي يفرق الإغلاق فوقها أو تحتها.
+        الفريمات اللي تقفل بنفس الوقت تنجمع في رسالة واحدة."""
+        now = ns.now
+        start = now.replace(hour=OPEN.hour, minute=OPEN.minute, second=0, microsecond=0)
+        end = now.replace(hour=CLOSE.hour, minute=CLOSE.minute, second=0, microsecond=0)
+        if ns.day != now.date() or not start < now < end:
+            return
+        passed = (now - start).total_seconds() / 60.0
+        closing = []                     # (الدقائق، الاسم، وقت الإغلاق بالدقائق من الافتتاح)
+        for size, name in CANDLE_FRAMES:
+            stop = min((int(passed // size) + 1) * size, int((end - start).total_seconds() // 60))
+            if stop - CANDLE_WARN_MIN <= passed < stop:
+                closing.append((size, name, stop))
+        if not closing:
+            return
+        close_at = start + timedelta(minutes=closing[0][2])
+        key = close_at.strftime("%Y-%m-%d %H:%M")
+        if key in self.candle_seen:
+            return
+        self.candle_seen.add(key)
+
+        def bucket(t, size):
+            return (t.date(), (t.hour * 60 + t.minute - 570) // size)
+
+        bars = [c for c in ns.c5 if OPEN <= c.t.time() < CLOSE]
+        price = ns.price
+        levels = [("خط الكنترول", ns.control), ("قمة أمس", ns.prev_high), ("قاع أمس", ns.prev_low),
+                  ("البيفوت", ns.pivot), ("المقاومة اليومية", ns.r1), ("الدعم اليومي", ns.s1)]
+        tr = getattr(ns, "trend", None)
+        if tr and tr["dir"]:
+            levels += [("إلغاء المسار", tr["flip"]), ("فيبو 38.2%", tr["f382"]),
+                       ("فيبو المنطقة", tr["zlo"]), ("فيبو المنطقة", tr["zhi"]),
+                       ("إعادة اختبار", tr["retest"])]
+        levels = [(n, v) for n, v in levels if v is not None]
+        above = min((x for x in levels if x[1] > price), key=lambda x: x[1], default=None)
+        below = max((x for x in levels if x[1] < price), key=lambda x: x[1], default=None)
+
+        out = [f"⏳ باقي دقيقتين على إغلاق: {' + '.join(n for _, n, _ in closing)}",
+               f"الإغلاق الساعة {hm(close_at, ZoneInfo('America/Chicago'))} شيكاغو",
+               f"السعر الآن: {f(price)}"]
+        late = not bars or bars[-1].t < close_at - timedelta(minutes=10)
+        if late:
+            out.append(f"⚠️ البيانات متأخرة {ns.data_age:.0f} دقيقة، تأكد من السعر في الشارت")
+        for size, name, _ in closing:
+            now_key = bucket(close_at - timedelta(minutes=1), size)
+            cur = [c for c in bars if bucket(c.t, size) == now_key]
+            old = [c for c in bars if bucket(c.t, size) < now_key]
+            if not old:
+                continue
+            last = bucket(old[-1].t, size)
+            prev = [c for c in old if bucket(c.t, size) == last]
+            hi, lo = max(c.h for c in prev), min(c.l for c in prev)
+            color = ""
+            if cur:
+                op = cur[0].o
+                color = f" — افتتاحها {f(op)} وهي الحين {'خضراء 🟢' if price >= op else 'حمراء 🔴'}"
+            out += ["", f"▪️ {name}{color}",
+                    f"🟢 إغلاق فوق {f(hi)} = قوة صعود",
+                    f"🔴 إغلاق تحت {f(lo)} = قوة هبوط"]
+            if price > hi:
+                out.append("👀 السعر فوق القمة الحين، راقب هل يثبت للإغلاق")
+            elif price < lo:
+                out.append("👀 السعر تحت القاع الحين، راقب هل يثبت للإغلاق")
+            else:
+                out.append("↔️ الإغلاق بينهما = تردد")
+        out.append("")
+        if above:
+            out.append(f"🎯 أقرب مستوى مهم فوق: {f(above[1])} ({above[0]})")
+        if below:
+            out.append(f"🎯 أقرب مستوى مهم تحت: {f(below[1])} ({below[0]})")
+        if tr and tr["dir"]:
+            out.append(f"🧭 المسار الرئيسي: {'هابط 🔴' if tr['dir'] < 0 else 'صاعد 🟢'}")
+        else:
+            out.append("🧭 المسار الرئيسي: غير واضح")
+        self.q("\n".join(out))
 
     # ---- سياق QQQ و SPY ----
     def market_ctx(self):
@@ -1951,6 +2034,7 @@ class Bot:
                 return
             try:
                 self.check_alerts(ns)
+                self.check_candle_close(ns)
             finally:
                 self.flush()
             try:       # متابعة العقود وقراءة السيولة ما توقف باقي البوت لو تعطلت
