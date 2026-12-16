@@ -6,10 +6,11 @@
   CISD = افتتاح آخر شموع عكس الاتجاه قبل القاع (كسره يعني بداية التصحيح).
   القناة = خط عبر قمتين متتاليتين (أو قاعين) وخط موازٍ له عبر الطرف الآخر.
 """
+from datetime import timedelta
 from types import SimpleNamespace
 
 WORDS = {"زون", "زونات", "زونز", "المناطق", "مناطق", "zone", "zones", "/zones", "/zone"}
-LOOKBACK = 150          # شموع 5 دقائق (نحو يوم ونصف جلسة)
+WAVE_HOURS = 8          # نافذة الموجة الحالية بالساعات (لا تعتمد على عدد الشموع)
 PIVOT = 4               # قوة القمة/القاع لخط القناة
 FIB_LO, FIB_HI = 0.50, 0.618
 TOL_ATR = 0.25          # عرض منطقة القاع بوحدة ATR الساعة
@@ -25,11 +26,10 @@ def _down_frame(o, h, l, c, atr1h):
     n = len(c)
     if n < 30:
         return None
-    base = max(0, n - LOOKBACK)
-    il = min(range(base, n), key=lambda k: l[k])               # أدنى قاع في النافذة
+    il = min(range(n), key=lambda k: l[k])                     # أدنى قاع في نافذة الموجة
     if il < 5:
         return None
-    ih = max(range(max(0, il - LOOKBACK), il), key=lambda k: h[k])   # قمة الموجة قبل القاع
+    ih = max(range(0, il), key=lambda k: h[k])                 # قمة الموجة قبل القاع
     low, high = l[il], h[ih]
     leg = high - low
     if leg <= 0:
@@ -52,7 +52,8 @@ def _down_frame(o, h, l, c, atr1h):
         if all(h[k] <= high + slope * (k - ih) + tol for k in range(ih, p2 + 1)):
             up_now = high + slope * (n - ih)               # الخط العلوي عند الشمعة القادمة
             off = min(l[k] - (high + slope * (k - ih)) for k in range(ih, n))
-            chan = {"upper": up_now, "lower": up_now + off, "slope_per_bar": slope}
+            if 0.5 * atr1h <= -off <= 4 * atr1h:             # عرض معقول فقط، وإلا نتجاهل القناة
+                chan = {"upper": up_now, "lower": up_now + off, "slope_per_bar": slope}
             break
     return {"low": low, "high": high, "leg": leg, "il": il, "ih": ih, "cisd": cisd,
             "call": (low, low + TOL_ATR * atr1h),
@@ -62,8 +63,11 @@ def _down_frame(o, h, l, c, atr1h):
 
 def read(bars, atr1h, price, side):
     """bars: شموع 5 دقائق مغلقة. side: 'down' / 'up' / 'range'. يرجع SimpleNamespace أو None."""
-    bars = bars[-(2 * LOOKBACK):]
-    if len(bars) < 40 or not atr1h:
+    if not bars or not atr1h:
+        return None
+    start = bars[-1].t - timedelta(hours=WAVE_HOURS)
+    bars = [b for b in bars if b.t >= start]
+    if len(bars) < 40:
         return None
     o, h, l, c = ([b.o for b in bars], [b.h for b in bars], [b.l for b in bars], [b.c for b in bars])
     down = _down_frame(o, h, l, c, atr1h)
@@ -98,7 +102,7 @@ def message(r):
             st = "السعر فوقه ✅ (بداية تصحيح)" if p > d["cisd"] else "السعر تحته"
             out.append(f"🔵 CISD: {d['cisd']:.1f} — {st}")
         if d["chan"]:
-            out.append(f"📐 القناة الهابطة: الحد العلوي {d['chan']['upper']:.1f} | الحد السفلي {d['chan']['lower']:.1f}")
+            out.append(f"📐 القناة الهابطة (تقريبية): الحد العلوي {d['chan']['upper']:.1f} | الحد السفلي {d['chan']['lower']:.1f}")
         if _near(p, d["call"], a):
             state = "السعر عند Call zone: راقب الارتداد، والهدف الأول الحد العلوي للقناة"
         elif _near(p, d["put"], a):
@@ -119,7 +123,7 @@ def message(r):
             st = "السعر تحته ✅ (بداية تصحيح)" if p < u["cisd"] else "السعر فوقه"
             out.append(f"🔵 CISD: {u['cisd']:.1f} — {st}")
         if u["chan"]:
-            out.append(f"📐 القناة الصاعدة: الحد العلوي {u['chan']['upper']:.1f} | الحد السفلي {u['chan']['lower']:.1f}")
+            out.append(f"📐 القناة الصاعدة (تقريبية): الحد العلوي {u['chan']['upper']:.1f} | الحد السفلي {u['chan']['lower']:.1f}")
         if _near(p, u["put"], a):
             state = "السعر عند Put zone: راقب الارتداد الهابط"
         elif _near(p, u["call"], a):
