@@ -20,6 +20,7 @@ import liquidity
 import muhazzem
 import reports
 import sessions
+import zones
 import spx_bot as s
 
 s.SYSTEM_TAG = "🌙 نظام الليل (SPX)"
@@ -204,6 +205,10 @@ def handle(state, message):
         ns = snapshot()
         s.tg_send(liquidity.handle(text, ns.price, now) if ns
                   else "⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+        return
+    if zones.is_command(text):
+        ns = snapshot()
+        s.tg_send(zones.answer(ns) if ns else "⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
         return
     if follow.handle(state["follows"], chat, text, snapshot, s.tg_send, now, message.get("message_id"),
                      (message.get("reply_to_message") or {}).get("message_id")):

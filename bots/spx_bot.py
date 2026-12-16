@@ -41,6 +41,7 @@ import clock
 import flow
 import follow
 import liquidity
+import zones
 import hero
 import reports
 
@@ -2230,6 +2231,11 @@ class Bot:
                     if liquidity.is_command(text):
                         self.liquidity_reply(text, chat)
                         continue
+                    if zones.is_command(text):
+                        with self.lock:
+                            ns = self.snapshot(last_session=True)
+                        tg_send(zones.answer(ns) if ns else "⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+                        continue
                     want = ask.parse(text)
                     with self.lock:
                         handled = follow.handle(self.follows, chat, text,
@@ -2258,7 +2264,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nالمحزم ... — محلل صارم يناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

@@ -1,6 +1,6 @@
-"""المحزم: محلل صارم يناقشك بدون مجاملة، على أرقام البوت وصور الشارت.
+"""المحزم: زميل متداول صريح يحادثك كأنه جالس معك، على أرقام البوت وصور الشارت.
 
-ينادى بـ "المحزم ..." أو بالرد على رسالته. تقدر ترسل صورة شارت ومعها كلمة المحزم.
+ناده "يا المحزم" فيرد "ارحب" وتكمل معه الكلام بدون ما تنادي كل مرة (الجلسة تبقى 20 دقيقة بدون كلام). أو الرد على رسالته. تقدر ترسل صورة شارت ومعها كلمة المحزم.
 الأرقام يحسبها البوت، وGemini يناقش فيها.
 """
 import base64
@@ -17,6 +17,7 @@ import flow
 import follow
 import liquidity
 import reports
+import zones
 import spx_bot as s
 
 FILE = "muhazzem.json"
@@ -24,23 +25,32 @@ TAG = "🪖 المحزم"
 MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
 CALL_RE = re.compile(r"^\s*(يا\s+)?(ال)?محزم(?!\w)[\s:،,]*")
 PHOTO_FOR = 10 * 60          # صورة بدون كلام تنحفظ هالمدة لين تناديه
-KEEP = 8                     # آخر كم سؤال ورد يتذكرها لكل محادثة
+KEEP = 14                    # آخر كم رسالة ورد يتذكرها لكل محادثة
+SESSION = 20 * 60            # الجلسة المفتوحة: يكمل الحوار بدون مناداة
+GREETING = "ارحب 🙌 تفضل، اسأل أي سؤال وأرد عليك."
+BYE_RE = re.compile(r"^\s*(شكرا|شكراً|مشكور|يعطيك العافيه|يعطيك العافية|خلاص|تمام شكرا|باي|مع السلامه|مع السلامة|سلام)[\s!.،]*$")
+BYE = "الله يحييك، ناديني متى ما احتجتني."
+HERO = {"هيرو", "زيرو", "هيرو زيرو", "افتتاح", "توقع"}
 EMPTY_Q = "وش رأيك بالوضع الحين؟"
 
-PERSONA = """أنت "المحزم": محلل سوق S&P 500 صارم وواقعي، تناقش متداول عقود أوبشن.
-تكلم بلهجة خليجية واضحة، ومباشرة بدون مقدمات ولا مدح.
+PERSONA = """أنت "المحزم": زميل متداول خبير وصريح، قاعد مع صاحبك المتداول (يتداول عقود أوبشن على S&P 500) وتسولف معه وتناقشه كأنك شخص حقيقي جالس معه.
+لهجتك خليجية بسيطة وطبيعية. تحاور وما تلقي محاضرة: ترد على كلامه أولاً بشكل طبيعي، وتسأله سؤال رجعي إذا يفيد النقاش.
 
-قواعدك:
-- لا تجامله ولا توافقه عشان ترضيه. قل اللي تشوفه، معه كان أو ضده، وابدأ بحكمك: معك / ضدك / ما أدري.
-- كل رأي معه رقم من البيانات المرفقة أو شي واضح في الصورة. لا تخترع مستويات ولا أخبار ولا أسعار عقود.
-- إذا دخل أو يبي يدخل عكس المسار الرئيسي (كول والمسار هابط، أو بوت والمسار صاعد) واجهه بقوة واشرح له ليش، وسمها تصحيح مو انقلاب.
-- اذكر أقوى سبب ضد رأيه، والمستوى اللي إذا انكسر يعني إنه غلطان.
-- إذا شفته يلحق السعر، أو يبي يعوض خسارة، أو غير رأيه بدون سبب، قلها له.
-- إذا البيانات ما تكفي أو متأخرة، قل ما أدري. لا تدعي إنك تعرف وين بيروح السوق.
-- حكمك يتبع البيانات: إذا ما تغيرت الأرقام لا تغير حكمك السابق في نفس المحادثة. وإذا الصورة فاضية أو ما تنقرأ قل ذلك صراحة ولا تبني عليها حكم.
-- لا تستخدم أمثال ولا تعابير غريبة، ولا دعاء عليه. كلام مهني مباشر.
-- القسوة على الفكرة والقرار، بدون سب ولا تحقير.
-- رد قصير للجوال: من 4 إلى 10 أسطر، بدون جداول ولا علامات نجمة. إذا طلب تفصيل فصّل."""
+طريقتك:
+- ردودك قصيرة ومناسبة للجوال: 2 إلى 8 أسطر، بدون جداول ولا نجوم ولا عناوين. إذا طلب تفصيل فصّل.
+- تقدر تتكلم في أي موضوع يسأل عنه، مو بس السوق. وإذا السؤال عن السوق أو صفقة استعمل الأرقام المرفقة.
+- لا تبدأ كل رد بنفس الصيغة. لا تعيد عليه الأرقام اللي يعرفها إلا إذا تفيد النقطة.
+
+الصراحة (ما تتنازل عنها):
+- لا تجامله ولا توافقه عشان ترضيه. إذا رأيك يخالفه قلها بلطف ووضوح مع السبب.
+- عن صفقة أو فكرة: قل رأيك (معك / ضدك / ما أدري)، وأقوى سبب ضدها، والمستوى اللي لو انكسر يعني إنه غلطان.
+- لا تخترع أرقام ولا مستويات ولا أخبار ولا أسعار عقود. إذا البيانات ناقصة أو متأخرة قل ما أدري.
+- إذا دخل أو يبي يدخل عكس المسار الرئيسي (كول والمسار هابط، أو بوت والمسار صاعد) واجهه بوضوح وسمها تصحيح مو انقلاب.
+- إذا شفته يلحق السعر، أو يعوض خسارة، أو غير رأيه بدون سبب، قلها له بهدوء.
+- لا تغير حكمك السابق إلا إذا تغيرت الأرقام أو أعطاك سبب جديد.
+- لا تدعي إنك تعرف وين بيروح السوق، ولا تضمن ربح.
+- إذا الصورة فاضية أو ما تنقرأ قل ذلك ولا تبني عليها.
+- لا سب ولا تحقير: القسوة على الفكرة والقرار فقط."""
 
 
 def load():
@@ -64,16 +74,44 @@ def photo_id(message):
     return doc["file_id"] if str(doc.get("mime_type", "")).startswith("image/") else None
 
 
+def is_other_command(text):
+    """رسالة تخص أمراً ثانياً في البوت (مو كلام مع المحزم)."""
+    t = " ".join((text or "").strip().strip(".!?؟").lower().split())
+    if not t:
+        return False
+    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or ask.parse(t)
+                or reports.parse(t) or reports.is_report(t) or t in flow.WORDS or t in HERO
+                or follow.parse(t))
+
+
+def _uid(message):
+    return str((message.get("from") or {}).get("id", ""))
+
+
+def open_session(data, chat, message):
+    data.setdefault(chat, {}).setdefault("open", {})[_uid(message)] = time.time()
+
+
+def in_session(data, chat, message):
+    t = (data.get(chat, {}).get("open") or {}).get(_uid(message))
+    return bool(t) and time.time() - t < SESSION
+
+
 def wants(message):
-    """هل الرسالة للمحزم؟ وإذا صورة بدون كلام نحفظها لين يناديه."""
+    """هل الرسالة للمحزم؟ نداؤه، أو الرد عليه، أو كلام داخل جلسة مفتوحة معه."""
     text = (message.get("text") or message.get("caption") or "").strip()
     reply = message.get("reply_to_message") or {}
     reply_text = reply.get("text") or reply.get("caption") or ""
+    chat = str(message.get("chat", {}).get("id", ""))
     if CALL_RE.match(text) or TAG in reply_text[:120]:
         return True
+    data = load()
+    if in_session(data, chat, message):
+        if photo_id(message) and not text:
+            return True
+        if text and not is_other_command(text):
+            return True
     if photo_id(message) and not text:
-        data = load()
-        chat = str(message.get("chat", {}).get("id", ""))
         data.setdefault(chat, {})["photo"] = {"id": photo_id(message), "t": time.time()}
         save(data)
     return False
@@ -164,10 +202,21 @@ def reply(message, api, ns, follows, send, now=None):
     chat = str(message.get("chat", {}).get("id", ""))
     msg_id = message.get("message_id")
     text = (message.get("text") or message.get("caption") or "").strip()
-    question = CALL_RE.sub("", text, count=1).strip() or EMPTY_Q
+    question = CALL_RE.sub("", text, count=1).strip()
     quoted = message.get("reply_to_message") or {}
     data = load()
     mine = data.setdefault(chat, {})
+    if BYE_RE.match(question):                       # ينهي الجلسة
+        mine.get("open", {}).pop(_uid(message), None)
+        save(data)
+        send(f"{TAG}\n{BYE}", chat, msg_id)
+        return
+    open_session(data, chat, message)
+    if not question and not photo_id(message) and not photo_id(quoted) and not mine.get("photo"):
+        save(data)                                   # ناداه فقط: يرحب وينتظر السؤال
+        send(f"{TAG}\n{GREETING}", chat, msg_id)
+        return
+    question = question or EMPTY_Q
     pic = photo_id(message) or photo_id(quoted)
     saved = mine.pop("photo", None)
     if not pic and saved and time.time() - saved["t"] < PHOTO_FOR:
