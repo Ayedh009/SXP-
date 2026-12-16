@@ -21,7 +21,7 @@ EMA_LEN = 200       # على إطار الساعة
 MIN_CONF = 3        # أقل عدد تأكيدات من 5
 WAIT = 12           # أقصى انتظار لكسر CISD بعد تأكد القاع (شموع)
 RUN_MAX = 3         # أقصى عدد شموع هابطة لتحديد مستوى CISD
-MAX_CHASE = 2.0     # لا ندخل إن ابتعد السعر عن القاع أكثر من (ATR)
+MAX_CHASE = 4.0     # لا ندخل إن ابتعد السعر عن القاع أكثر من (ATR)
 STRETCH = 1.0       # تمدد السعر عن EMA (ATR الساعة)
 LVL_TOL = 0.25      # قرب المستوى (ATR الساعة)
 MIN_HOURS = 60      # ساعات تسخين قبل أول إشارة
@@ -157,7 +157,7 @@ def signals(S):
     """يرجع إشارات الشراء على السلسلة S: قائمة (فهرس الدخول، فهرس القاع، التأكيدات)."""
     n = len(S)
     sigs = []
-    for k in ("pivots", "waves", "armed", "cisd", "signals"):
+    for k in ("pivots", "waves", "armed", "above_lvl", "body_ok", "cisd", "signals"):
         FUNNEL.setdefault(k, 0)
     lows, highs = [], []     # قيعان وقمم مؤكدة (فهارس)
     armed = []
@@ -194,6 +194,10 @@ def signals(S):
             if not (FIRST <= m <= LAST):
                 continue
             body = r["c"] - r["o"]
+            if r["c"] > a["lvl"]:
+                FUNNEL["above_lvl"] += 1
+                if body >= MIN_BODY * r["atr"]:
+                    FUNNEL["body_ok"] += 1
             if r["c"] > a["lvl"] and body >= MIN_BODY * r["atr"] \
                     and r["c"] - S[a["i"]]["l"] <= MAX_CHASE * r["atr"]:
                 FUNNEL["cisd"] += 1
@@ -265,18 +269,19 @@ def main():
         out_t.sort(key=lambda t: t["t"])
         return out_t
 
-    global MIN_WAVE, MIN_CONF
-    base_w, base_c = MIN_WAVE, MIN_CONF
+    global MIN_WAVE, MIN_CONF, MIN_BODY
+    base_w, base_c, base_b = MIN_WAVE, MIN_CONF, MIN_BODY
     FUNNEL.clear()
     trades = build()
     funnel = dict(FUNNEL)
     grid = []
     for w in (1.5, 2.0, 3.0, 4.0):
-        for cf in (2, 3, 4):
-            MIN_WAVE, MIN_CONF = w, cf
-            tr = build()
-            grid.append((w, cf, len(tr), stats(tr, TPS[0])))
-    MIN_WAVE, MIN_CONF = base_w, base_c
+        for bd in (1.0, 0.5):
+            for cf in (2, 3, 4):
+                MIN_WAVE, MIN_CONF, MIN_BODY = w, cf, bd
+                tr = build()
+                grid.append((w, bd, cf, len(tr), stats(tr, TPS[0])))
+    MIN_WAVE, MIN_CONF, MIN_BODY = base_w, base_c, base_b
     days = sorted({t["t"].date() for t in trades})
     mid = days[len(days) // 2] if days else None
     head = "| المجموعة | الصفقات | نسبة الربح | هدف/وقف/وقت | متوسط النقاط | التوقع | معامل الربح |\n|---|---|---|---|---|---|---|"
@@ -285,7 +290,7 @@ def main():
            f"الوقف {SL_ATR} ATR، أقصى مدة {MAX_BARS} شمعة، تكلفة {COST} نقطة، أقل تأكيدات {MIN_CONF}/5.",
            "إذا لمس الوقف والهدف في نفس الشمعة نحسبها خسارة (تحفظ).",
            f"مسار الإشارات (شراء وبيع معاً): قيعان/قمم مؤكدة {funnel.get('pivots')}، موجات صالحة {funnel.get('waves')}، "
-           f"جاهزة {funnel.get('armed')}، كسر CISD {funnel.get('cisd')}، إشارات بعد التأكيدات {funnel.get('signals')}", ""]
+           f"جاهزة {funnel.get('armed')}، إغلاق فوق مستوى CISD {funnel.get('above_lvl')}، منها بجسم كافٍ {funnel.get('body_ok')}، بعد شرط عدم المطاردة {funnel.get('cisd')}، إشارات بعد التأكيدات {funnel.get('signals')}", ""]
     for tp in TPS:
         out += [f"## الهدف {tp} ATR", head, line("الكل", stats(trades, tp)),
                 line("شراء CALL", stats([t for t in trades if t["side"] == "CALL"], tp)),
@@ -319,9 +324,9 @@ def main():
             out.append(f"- الهدف {tp} ATR: REV {mine:+.2f}R، العشوائي في المتوسط {statistics.mean(exps):+.2f}R، "
                        f"REV أفضل من {better:.0f}% من المحاولات العشوائية")
     out += ["", "## حساسية الإعدادات (الهدف الأول) - للاطلاع فقط وليس لاختيار الأفضل",
-            "| أقل موجة (ATR ساعة) | أقل تأكيدات | الصفقات | نسبة الربح | التوقع |", "|---|---|---|---|---|"]
-    for w, cf, n_, st in grid:
-        out.append(f"| {w} | {cf} | {n_} | " + (f"{st['win']:.0f}% | {st['exp']:+.2f}R |" if st else "- | - |"))
+            "| أقل موجة (ATR ساعة) | أقل جسم (ATR) | أقل تأكيدات | الصفقات | نسبة الربح | التوقع |", "|---|---|---|---|---|---|"]
+    for w, bd, cf, n_, st in grid:
+        out.append(f"| {w} | {bd} | {cf} | {n_} | " + (f"{st['win']:.0f}% | {st['exp']:+.2f}R |" if st else "- | - |"))
     out += ["", "ملاحظة: عدد الصفقات القليل يعني أن أي رقم هنا غير حاسم؛ المهم هل REV أفضل من العشوائي في النصفين."]
     text = "\n".join(out)
     print(text)
