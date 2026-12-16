@@ -1,19 +1,19 @@
 """مناطق Call / Put: ترسل كلمة "زون" فيرد البوت بالمناطق الحالية.
 
-إعادة بناء تقريبية لمناطق مؤشر REV (الكود الأصلي غير متوفر)، فالأرقام قريبة وليست مطابقة له:
-  في المسار الهابط:  Call zone = قاع الموجة (دعم)، Put zone = تصحيح 50%-61.8% من الموجة.
-  في المسار الصاعد:  العكس. وفي التذبذب: دعم ومقاومة.
-  CISD = افتتاح آخر شموع عكس الاتجاه قبل القاع (كسره يعني بداية التصحيح).
-  القناة = خط عبر قمتين متتاليتين (أو قاعين) وخط موازٍ له عبر الطرف الآخر.
+تقدير من البوت لمناطق مؤشر REV (الكود الأصلي غير متوفر)، بُني من مقارنة ثلاث لقطات للمؤشر:
+  في المسار الهابط:  Put zone = آخر قمة مؤكدة (آخر تصحيح انتهى عندها)،
+                     Call zone = أدنى قاع منذ تلك القمة (يتحدث مع كل قاع جديد).
+  في المسار الصاعد:  العكس. وفي التذبذب: آخر قمة فوق السعر وآخر قاع تحته.
+  CISD = افتتاح آخر شموع عكس الاتجاه عند القاع (كسره يعني بداية التصحيح).
+  خط الاتجاه = خط يمر بأعلى قمة في الموجة وآخر قمة مؤكدة (للهابط)، أو بقاعين (للصاعد).
 """
 from datetime import timedelta
 from types import SimpleNamespace
 
 WORDS = {"زون", "زونات", "زونز", "المناطق", "مناطق", "zone", "zones", "/zones", "/zone"}
-WAVE_HOURS = 8          # نافذة الموجة الحالية بالساعات (لا تعتمد على عدد الشموع)
-PIVOT = 4               # قوة القمة/القاع لخط القناة
-FIB_LO, FIB_HI = 0.50, 0.618
-TOL_ATR = 0.25          # عرض منطقة القاع بوحدة ATR الساعة
+WAVE_HOURS = 10         # نافذة الموجة الحالية بالساعات (لا تعتمد على عدد الشموع)
+PIVOT = 5               # قوة القمة/القاع (شموع على كل جانب)
+TOL_ATR = 0.25          # عرض "عند المنطقة" بوحدة ATR الساعة
 RUN_MAX = 3
 
 
@@ -21,44 +21,41 @@ def is_command(text):
     return (text or "").strip().lower() in WORDS
 
 
-def _down_frame(o, h, l, c, atr1h):
-    """يقرأ المناطق على سلسلة بإطار هابط (للصاعد نمرر السلسلة معكوسة). يرجع dict أو None."""
+def _pivots(h, l, k=PIVOT):
+    n = len(h)
+    hi, lo = [], []
+    for i in range(k, n - k):
+        if all(h[i] > h[j] for j in range(i - k, i)) and all(h[i] >= h[j] for j in range(i + 1, i + k + 1)):
+            hi.append(i)
+        if all(l[i] < l[j] for j in range(i - k, i)) and all(l[i] <= l[j] for j in range(i + 1, i + k + 1)):
+            lo.append(i)
+    return hi, lo
+
+
+def _down(o, h, l, c, atr1h):
+    """إطار هابط: Put = آخر قمة مؤكدة، Call = أدنى قاع منذ تلك القمة."""
     n = len(c)
-    if n < 30:
+    hi, _ = _pivots(h, l)
+    if not hi:
         return None
-    il = min(range(n), key=lambda k: l[k])                     # أدنى قاع في نافذة الموجة
-    if il < 5:
-        return None
-    ih = max(range(0, il), key=lambda k: h[k])                 # قمة الموجة قبل القاع
-    low, high = l[il], h[ih]
-    leg = high - low
-    if leg <= 0:
-        return None
+    ph = hi[-1]
+    il = min(range(ph, n), key=lambda k: l[k])
     # CISD: افتتاح أول شمعة من آخر شموع هابطة (حتى 3) عند القاع
     k = il if c[il] < o[il] else il - 1
     first, cnt = None, 0
     while k >= 0 and cnt < RUN_MAX and c[k] < o[k]:
         first, k, cnt = k, k - 1, cnt + 1
-    cisd = o[first] if first is not None else None
-    # القناة: أعلى قمة ثم أقرب قمة لاحقة تُبقي كل القمم بينهما تحت الخط
-    pivots = [k for k in range(ih + 1, n - PIVOT)
-              if all(h[k] > h[j] for j in range(k - PIVOT, k)) and all(h[k] >= h[j] for j in range(k + 1, k + PIVOT + 1))]
-    chan = None
-    tol = 0.1 * atr1h
-    for p2 in reversed(pivots):
-        if p2 - ih < 10 or h[p2] >= high:
-            continue
-        slope = (h[p2] - high) / (p2 - ih)
-        if all(h[k] <= high + slope * (k - ih) + tol for k in range(ih, p2 + 1)):
-            up_now = high + slope * (n - ih)               # الخط العلوي عند الشمعة القادمة
-            off = min(l[k] - (high + slope * (k - ih)) for k in range(ih, n))
-            if 0.5 * atr1h <= -off <= 4 * atr1h:             # عرض معقول فقط، وإلا نتجاهل القناة
-                chan = {"upper": up_now, "lower": up_now + off, "slope_per_bar": slope}
-            break
-    return {"low": low, "high": high, "leg": leg, "il": il, "ih": ih, "cisd": cisd,
-            "call": (low, low + TOL_ATR * atr1h),
-            "put": (low + FIB_LO * leg, low + FIB_HI * leg), "chan": chan,
-            "n_since_low": n - 1 - il}
+    # خط الاتجاه: أعلى قمة في النافذة قبل ph، ثم ph، بشرط أن تكون كل القمم بينهما تحت الخط
+    line = None
+    if ph > 10:
+        p0 = max(range(0, ph), key=lambda k: h[k])
+        if h[p0] > h[ph] and ph - p0 >= 6:
+            slope = (h[ph] - h[p0]) / (ph - p0)
+            tol = 0.25 * atr1h
+            if all(h[k] <= h[p0] + slope * (k - p0) + tol for k in range(p0 + 3, ph + 1)):
+                line = h[p0] + slope * (n - p0)
+    return {"put": h[ph], "call": l[il], "cisd": o[first] if first is not None else None,
+            "line": line, "ph": ph, "il": il}
 
 
 def read(bars, atr1h, price, side):
@@ -70,80 +67,68 @@ def read(bars, atr1h, price, side):
     if len(bars) < 40:
         return None
     o, h, l, c = ([b.o for b in bars], [b.h for b in bars], [b.l for b in bars], [b.c for b in bars])
-    down = _down_frame(o, h, l, c, atr1h)
-    upf = _down_frame([-x for x in o], [-x for x in l], [-x for x in h], [-x for x in c], atr1h)
-    r = SimpleNamespace(side=side, price=price, atr1h=atr1h, down=down, up=None)
-    if upf:        # نعيد الأرقام إلى اتجاهها الأصلي
-        r.up = {"high": -upf["low"], "low": -upf["high"], "leg": upf["leg"], "cisd": -upf["cisd"] if upf["cisd"] is not None else None,
-                "put": (-upf["call"][0], -upf["call"][1]),          # قمة الموجة الصاعدة (منطقة بوت)
-                "call": (-upf["put"][0], -upf["put"][1]),           # تراجع 50%-61.8% (منطقة كول)
-                "chan": ({"upper": -upf["chan"]["lower"], "lower": -upf["chan"]["upper"]} if upf["chan"] else None),
-                "n_since_high": upf["n_since_low"]}
-    return r if (down or r.up) else None
+    r = SimpleNamespace(side=side, price=price, atr1h=atr1h, put=None, call=None, cisd=None, line=None)
+    if side == "down":
+        d = _down(o, h, l, c, atr1h)
+        if not d:
+            return None
+        r.put, r.call, r.cisd, r.line = d["put"], d["call"], d["cisd"], d["line"]
+    elif side == "up":
+        u = _down([-x for x in o], [-x for x in l], [-x for x in h], [-x for x in c], atr1h)
+        if not u:
+            return None
+        r.call, r.put = -u["put"], -u["call"]
+        r.cisd = -u["cisd"] if u["cisd"] is not None else None
+        r.line = -u["line"] if u["line"] is not None else None
+    else:
+        hi, lo = _pivots(h, l)
+        above = [h[i] for i in hi if h[i] > price]
+        below = [l[i] for i in lo if l[i] < price]
+        r.put = above[-1] if above else None
+        r.call = below[-1] if below else None
+        if r.put is None and r.call is None:
+            return None
+    return r
 
 
-def _near(price, zone, atr1h):
-    lo, hi = min(zone), max(zone)
-    if lo - TOL_ATR * atr1h <= price <= hi + TOL_ATR * atr1h:
-        return True
-    return False
+def _state(p, call, put, a, side):
+    near_c = call is not None and abs(p - call) <= TOL_ATR * a
+    near_p = put is not None and abs(p - put) <= TOL_ATR * a
+    if near_c:
+        return "السعر عند Call zone: راقب الارتداد منها" + ("، والهدف الأول خط الاتجاه العلوي" if side == "down" else "")
+    if near_p:
+        return "السعر عند Put zone: راقب الارتداد الهابط منها"
+    if call is not None and p < call:
+        return "السعر تحت Call zone: المنطقة انكسرت، لا ارتداد حتى يعود فوقها"
+    if put is not None and p > put:
+        return "السعر فوق Put zone: المنطقة انكسرت، لا ارتداد هابط حتى يعود تحتها"
+    return "السعر بين المنطقتين: لا تطارد، انتظر وصول إحداهما"
 
 
 def message(r):
-    p = r.price
-    a = r.atr1h
-    out = [f"🎯 مناطق SPX500 — السعر الآن {p:.1f}"]
-    if r.side == "down" and r.down:
-        d = r.down
-        out.append("الاتجاه: هابط 🔴 (الصعود تصحيح)")
-        out.append(f"🟢 Call zone: {d['call'][0]:.1f} ({d['call'][0] - p:+.0f}) — قاع الموجة، منطقة ارتداد محتمل")
-        out.append(f"🔴 Put zone: {d['put'][0]:.1f} – {d['put'][1]:.1f} ({(d['put'][0] + d['put'][1]) / 2 - p:+.0f}) — تصحيح 50–61.8% من موجة {d['high']:.1f} ← {d['low']:.1f}")
-        if d["cisd"] is not None:
-            st = "السعر فوقه ✅ (بداية تصحيح)" if p > d["cisd"] else "السعر تحته"
-            out.append(f"🔵 CISD: {d['cisd']:.1f} — {st}")
-        if d["chan"]:
-            out.append(f"📐 القناة الهابطة (تقريبية): الحد العلوي {d['chan']['upper']:.1f} | الحد السفلي {d['chan']['lower']:.1f}")
-        if _near(p, d["call"], a):
-            state = "السعر عند Call zone: راقب الارتداد، والهدف الأول الحد العلوي للقناة"
-        elif _near(p, d["put"], a):
-            state = "السعر عند Put zone: التصحيح وصل منطقته، واستئناف الهبوط وارد"
-        elif d["call"][1] < p < d["put"][0]:
-            state = "السعر بين المنطقتين: لا تطارد، انتظر وصول إحداهما"
-        elif p < d["call"][0]:
-            state = "السعر كسر Call zone للأسفل: لا ارتداد حتى يعود فوقها"
-        else:
-            state = "السعر فوق Put zone: التصحيح تجاوز منطقته وقد ينقلب الاتجاه"
-        out += ["", "الحالة: " + state, f"إبطال الارتداد: إغلاق شمعة تحت {d['low']:.1f}"]
-    elif r.side == "up" and r.up:
-        u = r.up
-        out.append("الاتجاه: صاعد 🟢 (الهبوط تصحيح)")
-        out.append(f"🔴 Put zone: {u['put'][0]:.1f} ({u['put'][0] - p:+.0f}) — قمة الموجة، منطقة ارتداد هابط محتمل")
-        out.append(f"🟢 Call zone: {u['call'][1]:.1f} – {u['call'][0]:.1f} ({(u['call'][0] + u['call'][1]) / 2 - p:+.0f}) — تراجع 50–61.8% من موجة {u['low']:.1f} ← {u['high']:.1f}")
-        if u["cisd"] is not None:
-            st = "السعر تحته ✅ (بداية تصحيح)" if p < u["cisd"] else "السعر فوقه"
-            out.append(f"🔵 CISD: {u['cisd']:.1f} — {st}")
-        if u["chan"]:
-            out.append(f"📐 القناة الصاعدة (تقريبية): الحد العلوي {u['chan']['upper']:.1f} | الحد السفلي {u['chan']['lower']:.1f}")
-        if _near(p, u["put"], a):
-            state = "السعر عند Put zone: راقب الارتداد الهابط"
-        elif _near(p, u["call"], a):
-            state = "السعر عند Call zone: التراجع وصل منطقته، واستئناف الصعود وارد"
-        elif u["call"][0] < p < u["put"][0] - TOL_ATR * a:
-            state = "السعر بين المنطقتين: لا تطارد، انتظر وصول إحداهما"
-        elif p > u["put"][0]:
-            state = "السعر كسر Put zone للأعلى: لا ارتداد هابط حتى يعود تحتها"
-        else:
-            state = "السعر تحت Call zone: التراجع تجاوز منطقته وقد ينقلب الاتجاه"
-        out += ["", "الحالة: " + state, f"إبطال الارتداد: إغلاق شمعة فوق {u['high']:.1f}"]
-    else:
-        d, u = r.down, r.up
-        out.append("الاتجاه: متذبذب ⚪ (دعم ومقاومة فقط)")
-        if d:
-            out.append(f"🟢 Call zone (دعم): {d['call'][0]:.1f} ({d['call'][0] - p:+.0f})")
-        if u:
-            out.append(f"🔴 Put zone (مقاومة): {u['put'][0]:.1f} ({u['put'][0] - p:+.0f})")
-        out += ["", "الحالة: بدون مسار واضح، المناطق هنا حدود نطاق وليست تصحيحاً."]
-    out += ["", "⚠️ تقدير من البوت يشبه مناطق مؤشر REV وليس مطابقاً له، وليس توقعاً مضموناً."]
+    p, a = r.price, r.atr1h
+    names = {"down": "هابط 🔴 (الصعود تصحيح)", "up": "صاعد 🟢 (الهبوط تصحيح)", "range": "متذبذب ⚪"}
+    out = [f"🎯 مناطق SPX500 — السعر الآن {p:.1f}", f"الاتجاه: {names[r.side]}"]
+    if r.call is not None:
+        what = {"down": "أدنى قاع في الموجة", "up": "آخر قاع مؤكد", "range": "آخر قاع تحت السعر"}[r.side]
+        out.append(f"🟢 Call zone: {r.call:.1f} ({r.call - p:+.0f}) — {what}")
+    if r.put is not None:
+        what = {"down": "آخر قمة مؤكدة", "up": "أعلى قمة في الموجة", "range": "آخر قمة فوق السعر"}[r.side]
+        out.append(f"🔴 Put zone: {r.put:.1f} ({r.put - p:+.0f}) — {what}")
+    if r.cisd is not None:
+        if r.side == "down":
+            out.append(f"🔵 CISD: {r.cisd:.1f} — " + ("السعر فوقه ✅ (بداية تصحيح)" if p > r.cisd else "السعر تحته"))
+        elif r.side == "up":
+            out.append(f"🔵 CISD: {r.cisd:.1f} — " + ("السعر تحته ✅ (بداية تصحيح)" if p < r.cisd else "السعر فوقه"))
+    if r.line is not None:
+        nm = "العلوي (هدف الارتداد)" if r.side == "down" else "السفلي (هدف التراجع)"
+        out.append(f"📐 خط الاتجاه {nm}: {r.line:.1f} ({r.line - p:+.0f}) — تقريبي")
+    out += ["", "الحالة: " + _state(p, r.call, r.put, a, r.side)]
+    if r.side == "down" and r.call is not None:
+        out.append(f"إبطال الارتداد: إغلاق شمعة تحت {r.call:.1f}")
+    if r.side == "up" and r.put is not None:
+        out.append(f"إبطال الارتداد: إغلاق شمعة فوق {r.put:.1f}")
+    out += ["", "⚠️ تقدير من البوت يشبه مناطق مؤشر REV وقد يختلف عنه، وليس توقعاً مضموناً."]
     return "\n".join(out)
 
 
