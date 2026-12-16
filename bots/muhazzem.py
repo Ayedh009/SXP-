@@ -2,6 +2,9 @@
 
 ناده "يا المحزم" فيرد "ارحب" وتكمل معه الكلام بدون ما تنادي كل مرة (الجلسة تبقى 20 دقيقة بدون كلام). أو الرد على رسالته. تقدر ترسل صورة شارت ومعها كلمة المحزم.
 الأرقام يحسبها البوت، وGemini يناقش فيها.
+
+الأخبار: ارسل "خبر" ومعها نص الخبر (أو لحالها وبعدها الخبر، أو رد على رسالة الخبر بكلمة خبر، أو حوّل الخبر من القناة).
+يقرأ الخبر ويقارنه بحركة السعر الحين وتقويم الأخبار ويعطيك الأثر والسيناريو.
 """
 import base64
 import json
@@ -31,6 +34,9 @@ SESSION = 20 * 60            # الجلسة المفتوحة: يكمل الحو�
 GREETING = "ارحب 🙌 تفضل، اسأل أي سؤال وأرد عليك."
 BYE_RE = re.compile(r"^\s*(شكرا|شكراً|مشكور|يعطيك العافيه|يعطيك العافية|خلاص|تمام شكرا|باي|مع السلامه|مع السلامة|سلام)[\s!.،]*$")
 BYE = "الله يحييك، ناديني متى ما احتجتني."
+NEWS_RE = re.compile(r"^\s*(يا\s+)?((ال)?محزم[\s:،,]+)?خبر(?!\w)[\s:،,\-–—]*")
+NEWS_WAIT = 10 * 60          # بعد كلمة خبر لحالها، ينتظر الخبر هالمدة
+NEWS_ASK = "📰 ارسل الخبر الحين (نص، أو صورة، أو حوّله من القناة) وأحلله لك."
 HERO = {"هيرو", "زيرو", "هيرو زيرو", "افتتاح", "توقع"}
 EMPTY_Q = "وش رأيك بالوضع الحين؟"
 
@@ -52,6 +58,15 @@ PERSONA = """أنت "المحزم": زميل متداول خبير وصريح، 
 - لا تدعي إنك تعرف وين بيروح السوق، ولا تضمن ربح.
 - إذا الصورة فاضية أو ما تنقرأ قل ذلك ولا تبني عليها.
 - لا سب ولا تحقير: القسوة على الفكرة والقرار فقط."""
+
+NEWS_PROMPT = """المتداول أرسل لك خبراً (من قناة أخبار فوركس عاجلة أو غيرها) ويبيك تحلله له وتساعده يقرر.
+اكتب الرد على هالترتيب، بدون نجوم ولا جداول، قصير ومناسب للجوال:
+📰 الخبر: سطر واحد يلخصه بالعربي (وإذا فيه أرقام: الفعلي والتوقع والسابق).
+🎯 الأثر على S&P 500: صاعد أو هابط أو محايد أو غير واضح، وقوته (قوي / متوسط / ضعيف)، وسببه في سطرين. للبيانات الاقتصادية قارن الفعلي بالتوقع: أعلى من التوقع في التضخم أو الوظائف أو الفائدة يعني ضغط على الأسهم عادة، والعكس، لكن قل إذا السوق ممكن يقرأها بشكل ثاني.
+⏱️ هل السوق تفاعل؟ اعتمد على أرقام حركة السعر المرفقة فقط: إذا السعر تحرك قبل وصل الخبر قل "غالباً انحسب". وإذا ما تقدر تعرف وقت الخبر قل ذلك.
+🧭 الخطة: وين يصير كول ووين يصير بوت من مستويات البوت المرفقة فقط، ومتى تنتظر ولا تدخل.
+⚠️ تحذير: أشياء الأخبار الحقيقية (سبريد واسع، شموع عشوائية، عقد يحترق)، وإذا الخبر قديم أو مكرر أو مو مؤكد أو عنوان بدون رقم.
+قواعد: لا تخترع أرقام أو توقعات ما هي بالخبر أو بالبيانات. ما تقدر تتأكد إن الخبر صحيح، فإذا مصدره غير واضح نبه. إذا الخبر ما يخص أمريكا أو السوق قل بصراحة إن أثره ضعيف على SPX. لا تضمن اتجاه. إذا الخبر صورة اقرأ النص اللي فيها أولاً."""
 
 
 def _typing(chat, stop):
@@ -109,15 +124,36 @@ def in_session(data, chat, message):
     return bool(t) and time.time() - t < SESSION
 
 
+def is_forward(message):
+    """رسالة محوّلة من قناة (خبر محوّل)."""
+    origin = message.get("forward_origin") or {}
+    if origin.get("type") in ("channel", "chat"):
+        return True
+    return bool((message.get("forward_from_chat") or {}).get("type") == "channel")
+
+
+def news_text(message):
+    return (message.get("text") or message.get("caption") or "").strip()
+
+
+def news_pending(data, chat, message):
+    t = (data.get(chat, {}).get("news_wait") or {}).get(_uid(message))
+    return bool(t) and time.time() - t < NEWS_WAIT
+
+
 def wants(message):
     """هل الرسالة للمحزم؟ نداؤه، أو الرد عليه، أو كلام داخل جلسة مفتوحة معه."""
     text = (message.get("text") or message.get("caption") or "").strip()
     reply = message.get("reply_to_message") or {}
     reply_text = reply.get("text") or reply.get("caption") or ""
     chat = str(message.get("chat", {}).get("id", ""))
-    if CALL_RE.match(text) or TAG in reply_text[:120]:
+    if CALL_RE.match(text) or TAG in reply_text[:120] or NEWS_RE.match(text):
+        return True
+    if is_forward(message):          # خبر محوّل من القناة
         return True
     data = load()
+    if news_pending(data, chat, message) and (text or photo_id(message)) and not is_other_command(text):
+        return True                  # قال "خبر" وينتظر الخبر
     if in_session(data, chat, message):
         if photo_id(message) and not text:
             return True
@@ -177,6 +213,33 @@ def context(api, ns, follows, chat, now):
     return "\n\n".join(parts)
 
 
+def move_lines(ns):
+    """حركة السعر في آخر دقائق من الشموع المغلقة، يحسبها البوت."""
+    c = ns.closed
+    if len(c) < 7:
+        return ""
+    last = c[-1].c
+    out = []
+    for n, label in ((1, "5 دقايق"), (3, "15 دقيقة"), (6, "30 دقيقة")):
+        out.append(f"آخر {label}: {last - c[-1 - n].c:+.1f} نقطة")
+    out.append(f"آخر شمعة مغلقة الساعة {c[-1].t:%H:%M} نيويورك")
+    return "\n".join(out)
+
+
+def calendar_lines(now):
+    """أخبار تقويم الأمريكي حول الوقت الحين (قبل 3 ساعات وبعد ساعتين)."""
+    import news_bot
+    events, _ = news_bot.fetch_events(attempts=1)
+    rows = []
+    for e in events:
+        mins = (e["t"] - now).total_seconds() / 60
+        if -180 <= mins <= 120:
+            nums = " | ".join(f"{k} {e[k]}" for k in ("actual", "forecast", "previous") if e.get(k))
+            rows.append(f"{e['t']:%H:%M} نيويورك {news_bot.ar(e['title'])} ({'عالي' if e['impact'] == 'High' else 'متوسط'})"
+                        + (f" — {nums}" if nums else ""))
+    return "\n".join(rows)
+
+
 def gemini(system, history, parts):
     key = os.getenv("GEMINI_API_KEY", "")
     if not key:
@@ -218,13 +281,29 @@ def reply(message, api, ns, follows, send, now=None):
     quoted = message.get("reply_to_message") or {}
     data = load()
     mine = data.setdefault(chat, {})
+    news = None                                      # نص الخبر إذا الرسالة خبر
+    asked_news = bool(NEWS_RE.match(question) or NEWS_RE.match(text))
+    if asked_news:
+        body = NEWS_RE.sub("", question, count=1).strip() or NEWS_RE.sub("", text, count=1).strip()
+        news = body or (quoted.get("text") or quoted.get("caption") or "").strip() or ""
+    elif is_forward(message) or news_pending(data, chat, message):
+        news = news_text(message)
+        asked_news = True
+    if asked_news:
+        mine.setdefault("news_wait", {}).pop(_uid(message), None)
+        if not news and not photo_id(message) and not photo_id(quoted):
+            mine["news_wait"][_uid(message)] = time.time()     # كلمة خبر لحالها: ننتظر الخبر
+            save(data)
+            send(f"{TAG}\n{NEWS_ASK}", chat, msg_id)
+            return
+        question = "حلل لي هالخبر:\n" + (news[:3000] if news else "(الخبر في الصورة)")
     if BYE_RE.match(question):                       # ينهي الجلسة
         mine.get("open", {}).pop(_uid(message), None)
         save(data)
         send(f"{TAG}\n{BYE}", chat, msg_id)
         return
     open_session(data, chat, message)
-    if not question and not photo_id(message) and not photo_id(quoted) and not mine.get("photo"):
+    if not asked_news and not question and not photo_id(message) and not photo_id(quoted) and not mine.get("photo"):
         save(data)                                   # ناداه فقط: يرحب وينتظر السؤال
         send(f"{TAG}\n{GREETING}", chat, msg_id)
         return
@@ -240,11 +319,23 @@ def reply(message, api, ns, follows, send, now=None):
         said = quoted.get("text") or ""
         if said:
             prompt += f"\n\nيرد على هذي الرسالة:\n{said[:1500]}"
+        if asked_news:
+            moves = move_lines(ns) if ns else ""
+            if moves:
+                prompt += f"\n\n## حركة السعر الأخيرة (يحسبها البوت)\n{moves}"
+            try:
+                cal = calendar_lines(now)
+            except Exception as e:
+                cal = ""
+                print("muhazzem calendar:", type(e).__name__)
+            prompt += "\n\n## تقويم الأخبار الأمريكية حول الوقت الحين\n" + (cal or "ما فيه خبر مجدول قريب")
+            prompt += f"\n\nوقت وصول الخبر للبوت: {now:%H:%M} نيويورك.\n\n{NEWS_PROMPT}"
         parts = []
         if pic:
             mime, raw = download(pic)
             parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}})
-            prompt += "\n\nمعه صورة شارت: اقرأها وقل وش تشوف، وإذا أرقامها تخالف بيانات البوت نبهه."
+            prompt += ("\n\nمعه صورة للخبر: اقرأ نصها وحلله." if asked_news else
+                       "\n\nمعه صورة شارت: اقرأها وقل وش تشوف، وإذا أرقامها تخالف بيانات البوت نبهه.")
         parts.append({"text": f"{prompt}\n\nكلام المتداول: {question}"})
         answer = gemini(PERSONA, mine.get("history", []), parts)[:3300]
         mine["history"] = (mine.get("history", []) + [[question + (" [مع صورة]" if pic else ""), answer]])[-KEEP:]
