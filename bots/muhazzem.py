@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import threading
 import time
 from datetime import datetime
 
@@ -51,6 +52,17 @@ PERSONA = """أنت "المحزم": زميل متداول خبير وصريح، 
 - لا تدعي إنك تعرف وين بيروح السوق، ولا تضمن ربح.
 - إذا الصورة فاضية أو ما تنقرأ قل ذلك ولا تبني عليها.
 - لا سب ولا تحقير: القسوة على الفكرة والقرار فقط."""
+
+
+def _typing(chat, stop):
+    """يظهر عندك "المحزم يكتب..." طول ما يجهز الرد (تيليجرام يطفيها كل 5 ثواني فنعيدها)."""
+    while not stop.is_set():
+        try:
+            requests.post(f"https://api.telegram.org/bot{s.TG_TOKEN}/sendChatAction",
+                          data={"chat_id": chat, "action": "typing"}, timeout=5)
+        except Exception:
+            pass
+        stop.wait(4)
 
 
 def load():
@@ -221,6 +233,8 @@ def reply(message, api, ns, follows, send, now=None):
     saved = mine.pop("photo", None)
     if not pic and saved and time.time() - saved["t"] < PHOTO_FOR:
         pic = saved["id"]
+    stop = threading.Event()
+    threading.Thread(target=_typing, args=(chat, stop), daemon=True).start()
     try:
         prompt = "البيانات الحالية:\n" + (context(api, ns, follows, chat, now) if ns else "ما وصلت بيانات سوق")
         said = quoted.get("text") or ""
@@ -237,5 +251,6 @@ def reply(message, api, ns, follows, send, now=None):
     except Exception as e:
         print("muhazzem:", type(e).__name__, str(e)[:120])
         answer = "⏸️ ما قدرت أرد الحين (خدمة التحليل مشغولة أو متعطلة). أعد سؤالك بعد دقيقة."
+    stop.set()
     save(data)
     send(f"{TAG}\n{answer}", chat, msg_id)
