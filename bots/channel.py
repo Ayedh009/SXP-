@@ -177,6 +177,17 @@ def agree(r, side):
     return f"✅ مع قناة {' و'.join(good)}" if good else "⚪ القناة غير واضحة"
 
 
+def zone(cs, d, near, level, atr):
+    """أقرب منطقة تجمّع فيها السعر بين مستوى الكسر وخط الموجة (5 إغلاقات أو أكثر).
+    يرجع (الأدنى، الأعلى) أو None."""
+    closes = [c.c for c in cs[-100:] if d * (near - c.c) > atr and d * (c.c - level) > 0]
+    for start in sorted(closes, key=lambda v: d * (near - v)):
+        band = [v for v in closes if 0 <= d * (start - v) <= 2 * atr]
+        if len(band) >= 5:
+            return min(band), max(band)
+    return None
+
+
 def scenario(r, frame=3, title=True):
     """ثلاثة شروط من خط الموجة والقمم والقيعان القريبة."""
     w = next((r[m] for m in (frame, 3, 5, 60) if r and m in r and r[m].base), None)
@@ -198,7 +209,12 @@ def scenario(r, frame=3, title=True):
         if d * (deep - cs[-1].c) < 0:
             out.append(f"• {under} {deep:,.0f}: يأكد ضعف {trend}")
     else:
-        if d * (near - level) > 0.3 * w.atr:
+        area = zone(cs, d, near, level, w.atr) if d * (near - level) > 4 * w.atr else None
+        if area:                                                # الخط بعيد: نعطي أقرب منطقة
+            out.append(f"• إغلاق ({LABEL[w.minutes]}) {under} {near:,.0f}: أميل إلى {move}، "
+                       f"أول منطقة {area[0]:,.0f}–{area[1]:,.0f}")
+            out.append(f"• رجع {over} {near:,.0f}: تلغى فكرة ال{move}")
+        elif d * (near - level) > 0.3 * w.atr:
             out.append(f"• {breaks} {near:,.0f} يرجح {move} إلى {level:,.0f} (خط الموجة)")
         else:
             out.append(f"• {breaks} خط الموجة {level:,.0f} يضعف {trend}")
