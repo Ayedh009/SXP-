@@ -98,6 +98,19 @@ def _merge_period(cs, frame):
     return out
 
 
+def to_spx(es, cash):
+    """شموع ES الساعة بمقياس SPX. الفرق يتحسب لكل يوم من إغلاق الساعة 4 العصر،
+    لأنه يتغير مع تبديل العقد، ووقت شمعة SPX (:30) غير وقت شمعة ES (:00)."""
+    close = {c.t.date(): c.c for c in cash}                     # آخر شمعة في اليوم = إغلاق SPX
+    gaps = {c.t.date(): c.c - close[c.t.date()] for c in es if c.t.hour == 15 and c.t.date() in close}
+    basis = next(iter(gaps.values()), 0)
+    out = []
+    for c in es:
+        basis = gaps.get(c.t.date(), basis)
+        out.append(type(c)(c.t, c.o - basis, c.h - basis, c.l - basis, c.c - basis, c.v))
+    return out
+
+
 def candles(api, ns, frame):
     interval, rng, group = SOURCES[frame]
     night = getattr(ns, "night", None) is not None
@@ -107,10 +120,7 @@ def candles(api, ns, frame):
         cs = _resample(ns.closed, NIGHT_FROM_5M[frame])
     elif night and frame in ("2h", "4h"):
         es = api._fetch("ES=F", "60m", "3mo")
-        cash = {c.t: c.c for c in api._fetch("%5EGSPC", "60m", "3mo")}
-        gaps = sorted(c.c - cash[c.t] for c in es[-200:] if c.t in cash)
-        basis = gaps[len(gaps) // 2] if gaps else 0
-        cs = _resample([type(c)(c.t, c.o - basis, c.h - basis, c.l - basis, c.c - basis, c.v) for c in es], group)
+        cs = _resample(to_spx(es, api._fetch("%5EGSPC", "60m", "3mo")), group)
     else:
         cs = api._fetch("%5EGSPC", interval, rng)
         if group:

@@ -133,6 +133,11 @@ def read(ns):
     return {k: v for k, v in frames.items() if v} or None
 
 
+def _done(cs, minutes, now):
+    """شمعة اليوم تعتبر مغلقة بعد 4 العصر، حتى ما تنشال حركة اليوم كله بالليل."""
+    return bool(cs) and minutes == 1440 and (cs[-1].t.date() < now.date() or now.hour >= 16)
+
+
 def big(api, ns):
     """موجات ربع الساعة والساعة و4 ساعات واليوم (الشموع المغلقة). تتحدث كل دقيقتين."""
     if time.time() - _CACHE.get("t", 0) < 120:
@@ -145,7 +150,7 @@ def big(api, ns):
         except Exception as e:
             print("big frame:", name, type(e).__name__)
             continue
-        w = wave(cs if ns.stale else cs[:-1], minutes)
+        w = wave(cs if ns.stale or _done(cs, minutes, ns.now) else cs[:-1], minutes)
         if w:
             frames[minutes] = w
     _CACHE.update(t=time.time(), r=frames or None)
