@@ -38,6 +38,7 @@ import requests
 
 import ask
 import clock
+import dayplan
 import flow
 import follow
 import trades_group
@@ -2025,6 +2026,11 @@ class Bot:
             except Exception as e:
                 log.exception("المدى")
                 self.alert_error("المدى", e)
+            try:       # سيناريو اليوم ونتيجته
+                dayplan.tick(self.api, now, TG_TOKEN, TG_CHATS, tg_send)
+            except Exception as e:
+                log.exception("سيناريو اليوم")
+                self.alert_error("سيناريو اليوم", e)
             for h, m, kind in SCHEDULE:
                 due = now.replace(hour=h, minute=m, second=0, microsecond=0)
                 key = (now.date(), h, m)
@@ -2187,6 +2193,12 @@ class Bot:
                             held = dict(self.follows)
                         muhazzem.reply(m, self.api, ns, held, tg_send)
                         continue
+                    if dayplan.parse(text):
+                        if dayplan.parse(text) == "stats":
+                            tg_send(dayplan.stats_text(), chat)
+                        else:
+                            dayplan.reply(self.api, datetime.now(NY), TG_TOKEN, chat, tg_send)
+                        continue
                     if madaa.parse(text):
                         cmd = madaa.parse(text)
                         ns = None
@@ -2241,7 +2253,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nمدى / مدى الساعه / مدى ربع — مدى الشمعة وتقدير إغلاقها (مدى نتائج، مدى وقف، مدى شغل)\nقناة / قناة كبير — رسم القنوات\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nمدى / مدى الساعه / مدى ربع — مدى الشمعة وتقدير إغلاقها (مدى نتائج، مدى وقف، مدى شغل)\nسيناريو اليوم / سيناريو نتائج — رسم حركة اليوم المتوقعة وفحصها\nقناة / قناة كبير — رسم القنوات\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

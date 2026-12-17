@@ -188,6 +188,21 @@ def zone(cs, d, near, level, atr):
     return None
 
 
+def areas(cs, price, atr):
+    """أقرب منطقة تجمّع إغلاقات تحت السعر (دعم) وفوقه (مقاومة)."""
+    out = []
+    for d in (1, -1):
+        closes = [c.c for c in cs[-100:] if d * (price - c.c) > atr]
+        found = None
+        for start in sorted(closes, key=lambda v: d * (price - v)):
+            band = [v for v in closes if 0 <= d * (start - v) <= 1.5 * atr]
+            if len(band) >= 5:
+                found = min(band), max(band)
+                break
+        out.append(found)
+    return out
+
+
 def scenario(r, frame=3, title=True):
     """ثلاثة شروط من خط الموجة والقمم والقيعان القريبة."""
     w = next((r[m] for m in (frame, 3, 5, 60) if r and m in r and r[m].base), None)
@@ -220,6 +235,10 @@ def scenario(r, frame=3, title=True):
             out.append(f"• {breaks} خط الموجة {level:,.0f} يضعف {trend}")
         if d * (level - deep) > 0.3 * w.atr:
             out.append(f"• {under} {deep:,.0f}: {trend} يضعف")
+    if title:                                                   # مع الرسم والردود، مو التنبيهات
+        found = [f"{name} {a[0]:,.0f}–{a[1]:,.0f}" for name, a in zip(("دعم", "مقاومة"), areas(cs, cs[-1].c, w.atr)) if a]
+        if found:
+            out.append("📍 " + " | ".join(found))
     return "\n".join(out)
 
 

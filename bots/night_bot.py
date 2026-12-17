@@ -17,6 +17,7 @@ import ask
 import channel
 import chart
 import clock
+import dayplan
 import digital
 import night_trades
 import flow
@@ -227,6 +228,13 @@ def handle(state, message):
     now = datetime.now(s.NY)
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
+        return
+    if dayplan.parse(text):
+        if dayplan.parse(text) == "stats":
+            s.tg_send(dayplan.stats_text(), chat)
+        else:
+            ns = snapshot()
+            dayplan.reply(api, now, s.TG_TOKEN, chat, s.tg_send, ns.price if ns else None, night=True)
         return
     if madaa.parse(text):
         cmd = madaa.parse(text)
