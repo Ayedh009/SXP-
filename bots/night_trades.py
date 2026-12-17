@@ -42,7 +42,7 @@ def _track(tr, candles):
 def step(state, ns, now):
     """تُستدعى مع كل فحص: تغير القناة، متابعة الصفقات، وإشارة جديدة."""
     trades = state.setdefault("trades", [])
-    r = channel.read(ns.closed, ns.atr5)
+    r = channel.read(ns)
     k = ns.closed[-1]
     fresh = now - k.t <= timedelta(minutes=12)      # ما ندخل على بيانات متأخرة
     for tr in trades:
@@ -54,28 +54,29 @@ def step(state, ns, now):
             if not tr["done"]:
                 _close(tr, "EOD", k.c)
     if fresh:
-        turn = channel.change(state.setdefault("channel", {}), r, k.t.isoformat())
+        turn = channel.change(state.setdefault("channel3", {}), r)
         if turn:
             s.tg_send(turn)
     open_now = any(not t["done"] for t in trades)
     last = state.get("last_signal")
     cooled = not last or k.t - datetime.fromisoformat(last) >= timedelta(minutes=COOLDOWN)
-    if fresh and not closing and not open_now and cooled and state.get("signal_bar") != k.t.isoformat():
-        state["signal_bar"] = k.t.isoformat()
-        sig = channel.signal(ns.closed, r, ns.atr5)
-        if sig:
-            side, entry, stop = sig
-            sgn = 1 if side == "CALL" else -1
-            risk = abs(entry - stop)
-            tr = {"side": side, "kind": "ارتداد القناة", "entry": entry, "sl0": stop,
-                  "tp1": entry + sgn * risk, "tp2": entry + sgn * 2 * risk,
-                  "seen": k.t.isoformat(), "tp1_hit": False, "done": False, "warned": False}
-            trades.append(tr)
-            state["last_signal"] = k.t.isoformat()
-            _private(f"{'🟢' if side == 'CALL' else '🔴'} {side} — صفقة ليلية (تقريبية)\n"
-                     f"{channel.agree(r, side)}\n"
-                     f"الدخول: {entry:,.1f} | الوقف: {stop:,.1f}\n"
-                     f"الأهداف: {tr['tp1']:,.1f} ثم {tr['tp2']:,.1f}")
+    sig = channel.signal(r)
+    if (fresh and not closing and not open_now and cooled and sig
+            and now - sig.bar <= timedelta(minutes=6)
+            and state.get("signal_bar") != sig.bar.isoformat()):
+        state["signal_bar"] = sig.bar.isoformat()
+        side, entry, stop = sig.side, sig.entry, sig.stop
+        sgn = 1 if side == "CALL" else -1
+        risk = abs(entry - stop)
+        tr = {"side": side, "kind": "كسر علم 3د", "entry": entry, "sl0": stop,
+              "tp1": entry + sgn * risk, "tp2": entry + sgn * 2 * risk,
+              "seen": k.t.isoformat(), "tp1_hit": False, "done": False, "warned": False}
+        trades.append(tr)
+        state["last_signal"] = k.t.isoformat()
+        _private(f"{'🟢' if side == 'CALL' else '🔴'} {side} — كسر علم 3د (تقريبية)\n"
+                 f"{channel.agree(r, side)}\n"
+                 f"الدخول: {entry:,.1f} | الوقف: {stop:,.1f}\n"
+                 f"الأهداف: {tr['tp1']:,.1f} ثم {tr['tp2']:,.1f}")
     trades_group.sync(trades, ns, s.tg_send)
     state["trades"] = trades[-20:]
 

@@ -17,6 +17,8 @@ from datetime import datetime
 import requests
 
 import ask
+import chart
+import digital
 import flow
 import follow
 import liquidity
@@ -108,7 +110,8 @@ def is_other_command(text):
     t = " ".join((text or "").strip().strip(".!?؟").lower().split())
     if not t:
         return False
-    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or ask.parse(t)
+    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or chart.is_command(t)
+                or digital.is_command(t) or ask.parse(t)
                 or reports.parse(t) or reports.is_report(t) or t in flow.WORDS or t in HERO
                 or follow.parse(t))
 
@@ -206,6 +209,7 @@ def context(api, ns, follows, chat, now):
     add("المسار الرئيسي (يومي و4 ساعات)", trend)
     add("ملخص الفريمات", lambda: reports.answer(api, ns, ("summary", None), [], now))
     add("سيناريو كول وبوت", lambda: ask.answer(ns, "BOTH", now))
+    add("التحليل الرقمي", lambda: digital.message(ns))
     add("التجميع والتصريف", lambda: (lambda r: flow.message(r) if r else "")(flow.read(ns.closed, ns.atr5)))
     add("سيولة الأوبشن (أرسلها المتداول)", lambda: "\n".join(liquidity.lines(liquidity.load(now) or {}, ns.price)))
     add("عقود المتداول المفتوحة", lambda: "\n\n".join(

@@ -14,7 +14,9 @@ import requests
 
 import ask
 import channel
+import chart
 import clock
+import digital
 import night_trades
 import flow
 import follow
@@ -45,12 +47,12 @@ def in_rth(t):
     return dtime(9, 30) <= t.time() < dtime(16, 0)
 
 
-def live_candles():
+def live_candles(interval="5m", seconds=86400):
     """عقد S&P 500 في Hyperliquid: شغال 24 ساعة وبدون تأخير."""
     now = int(time.time())
     r = requests.post("https://api.hyperliquid.xyz/info", timeout=15, json={
         "type": "candleSnapshot",
-        "req": {"coin": "xyz:SP500", "interval": "5m", "startTime": (now - 86400) * 1000,
+        "req": {"coin": "xyz:SP500", "interval": interval, "startTime": (now - seconds) * 1000,
                 "endTime": now * 1000}})
     r.raise_for_status()
     return [s.Candle(datetime.fromtimestamp(x["t"] // 1000, s.NY), float(x["o"]), float(x["h"]),
@@ -130,11 +132,29 @@ def snapshot():
     ns.control = ctrl[-1]
     ns.bias1h, ns.ctx = s.htf_bias(hours), None
     ns.zones = s.find_obs(closed[-300:], ns.atr5) + s.find_fvgs(closed[-300:], ns.atr5)
+    ns.m1 = minute_candles(closed, basis, now)
     try:                                        # لتقدير قيمة العقد
         ns.vix = api.candles("^VIX", "DAY", 3)[-1].c
     except Exception:
         ns.vix = None
     return ns
+
+
+def minute_candles(five, basis, now):
+    """شموع الدقيقة بنفس مقياس شموع الخمس: من المصدر اللحظي، وإلا من ES."""
+    try:
+        live = live_candles("1m", 8 * 3600)
+        by_t = {c.t: c.c for c in live}
+        diff = [by_t[c.t + timedelta(minutes=4)] - c.c for c in five[-24:]
+                if c.t + timedelta(minutes=4) in by_t]
+        if len(diff) >= 6 and now - live[-1].t <= timedelta(minutes=5):
+            off = statistics.median(diff)
+            return [s.Candle(c.t, c.o - off, c.h - off, c.l - off, c.c - off, c.v) for c in live]
+        return [s.Candle(c.t, c.o - basis, c.h - basis, c.l - basis, c.c - basis, c.v)
+                for c in api.candles("ES=F", "MINUTE", 600)]
+    except Exception as e:
+        print("1m error:", type(e).__name__)
+        return []
 
 
 def forecast(ns):
@@ -210,6 +230,15 @@ def handle(state, message):
         ns = snapshot()
         s.tg_send(liquidity.handle(text, ns.price, now) if ns
                   else "⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+        return
+    if chart.is_command(text) or digital.is_command(text):
+        ns = snapshot()
+        if not ns:
+            s.tg_send("⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+        elif digital.is_command(text):
+            s.tg_send(digital.message(ns), chat)
+        elif not chart.send(ns, s.TG_TOKEN, chat):
+            s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
         return
     if zones.is_command(text):
         ns = snapshot()

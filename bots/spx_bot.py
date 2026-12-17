@@ -42,6 +42,8 @@ import flow
 import follow
 import trades_group
 import channel
+import chart
+import digital
 import liquidity
 import zones
 import hero
@@ -149,7 +151,7 @@ class Yahoo:
     """مصدر Yahoo Finance المجاني (بدون حساب)."""
     UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
-    MAP = {"MINUTE_5": ("5m", "5d"), "HOUR": ("60m", "1mo"),
+    MAP = {"MINUTE": ("1m", "2d"), "MINUTE_5": ("5m", "5d"), "HOUR": ("60m", "1mo"),
            "HOUR_4": ("60m", "3mo"), "DAY": ("1d", "1mo")}
 
     def _fetch(self, symbol, interval, rng):
@@ -341,7 +343,7 @@ def short_signal(ns, side, name, score, entry, sl, tp1, tp2, mkt):
         trend = "✅ مع المسار الرئيسي"
     else:
         trend = f"⚠️ تصحيح عكس المسار {'الهابط' if d < 0 else 'الصاعد'}"
-    wave = channel.agree(channel.read(getattr(ns, "closed", []), getattr(ns, "atr5", 0)), side)
+    wave = channel.agree(channel.read(ns), side)
     if wave:
         trend = f"{wave}\n{trend}"
     market = {1: " | QQQ/SPY معها", -1: " | QQQ/SPY عكسها", 0: " | QQQ/SPY محايد"}.get(mkt, "")
@@ -1108,6 +1110,11 @@ class Bot:
         ns.price = c5[-1].c
         ns.last_t = c5[-1].t
         ns.data_age = max((now - c5[-1].t).total_seconds() / 60.0, 0.0)
+        try:                        # شموع الدقيقة للقنوات
+            ns.m1 = self.api.candles(SPX_EPIC, "MINUTE", 900)
+        except Exception:
+            log.exception("شموع الدقيقة")
+            ns.m1 = []
         ns.atr5 = atr(closed[-60:]) or 0.5
         ns.atr1h = atr(hv.h1[-30:]) if hv.h1 else ns.atr5 * 3
         ns.vix, ns.vix_chg = hv.vix, hv.vix_chg
@@ -1165,7 +1172,7 @@ class Bot:
         if ns.pivot is not None:
             L.append(f"مقاومة {f(ns.r1)} | دعم {f(ns.s1)}")
         L.append(f"قمة {f(ns.day_high)} | قاع {f(ns.day_low)}")
-        L.append(channel.line(channel.read(ns.closed, ns.atr5)))
+        L.append(channel.line(channel.read(ns)))
         vix = f" | VIX {ns.vix:.2f}" if ns.vix is not None else ""
         L.append(f"باقي من حركة اليوم: {f(ns.remaining)} نقطة{vix}")
         return "\n".join(L)
@@ -1321,6 +1328,7 @@ class Bot:
             # 4-ج) اختراق الشمعة الأولى (9:30-9:35)
             if ORB_ENABLED:
                 self.check_orb(ns)
+                self.check_flag(ns)
 
         # 5) متابعة الصناديق (إعادة اختبار / إلغاء) والصفقات المفتوحة
         self.rb_lifecycle(ns)
@@ -1487,6 +1495,27 @@ class Bot:
             cb = self.ctx_block(ns, side)
             self.q(short_signal(ns, side, "كسر الشمعة الأولى", score, entry, sl, tp1, tp2,
                                 self.mkt_align(ns, side)), trade=True)
+
+    def check_flag(self, ns):
+        """كسر علم على 3 دقايق مع قناة 5 دقايق."""
+        sig = channel.signal(channel.read(ns))
+        if not sig or ns.stale or ns.now - sig.bar > timedelta(minutes=6):
+            return
+        key = f"flag:{sig.bar.isoformat()}"
+        last = self.last_signal.get(sig.side)
+        if key in self.orb_seen or (last and sig.bar - last < timedelta(minutes=SIGNAL_COOLDOWN_MIN)):
+            return
+        self.orb_seen.add(key)
+        self.last_signal[sig.side] = sig.bar
+        long = sig.side == "CALL"
+        risk = abs(sig.entry - sig.stop)
+        sgn = 1 if long else -1
+        tp1, tp2 = sig.entry + sgn * risk, sig.entry + sgn * 2 * risk
+        score, _ = self.confluence(ns, sig.entry, sig.entry, long)
+        self.add_trade(sig.side, "FLAG", score, sig.entry, sig.stop, tp1, tp2, sig.bar, ref=sig.stop,
+                       htf=ns.bias1h if long else -ns.bias1h, mkt=self.mkt_align(ns, sig.side))
+        self.q(short_signal(ns, sig.side, "كسر علم 3د", score, sig.entry, sig.stop, tp1, tp2,
+                            self.mkt_align(ns, sig.side)), trade=True)
 
     # ---- إشارة Σ (سيغما) على فريم 5 دقائق ----
     def check_sigma(self, ns):
@@ -1976,9 +2005,8 @@ class Bot:
                     turn = ask.trend_change(self.flow_memo.setdefault("trend", {}), ns)
                     if turn:
                         tg_send(turn)
-                    turn = channel.change(self.flow_memo.setdefault("channel", {}),
-                                          channel.read(ns.closed, ns.atr5),
-                                          ns.closed[-1].t.isoformat())
+                    turn = channel.change(self.flow_memo.setdefault("channel3", {}),
+                                          channel.read(ns))
                     if turn:
                         tg_send(turn)
                     r = self.flow_read(ns)
@@ -2151,6 +2179,16 @@ class Bot:
                         continue
                     if liquidity.is_command(text):
                         self.liquidity_reply(text, chat)
+                        continue
+                    if chart.is_command(text) or digital.is_command(text):
+                        with self.lock:
+                            ns = self.snapshot(last_session=True)
+                        if not ns:
+                            tg_send("⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
+                        elif digital.is_command(text):
+                            tg_send(digital.message(ns), chat)
+                        elif not chart.send(ns, TG_TOKEN, chat):
+                            tg_send("⏸️ ما قدرت أرسم الحين.", chat)
                         continue
                     if zones.is_command(text):
                         with self.lock:

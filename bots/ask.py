@@ -160,7 +160,7 @@ def answer(ns, want, asked):
     L = [f"🎯 {asked:%H:%M} نيويورك | SPX {ns.price:,.1f} | {direction}"]
     if ns.stale:
         L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d}.")
-    wave = channel.read(ns.closed, ns.atr5)
+    wave = channel.read(ns)
     L.append(channel.line(wave))
     for side in (("CALL", "PUT") if want == "BOTH" else (want,)):
         rows = plan(ns, side, ups, downs)
