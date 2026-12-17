@@ -244,7 +244,7 @@ def handle(state, message):
             s.tg_send("⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
         elif digital.is_command(text):
             s.tg_send(digital.message(ns), chat)
-        elif not chart.send(ns, s.TG_TOKEN, chat):
+        elif not chart.send(ns, s.TG_TOKEN, chat, text, api):
             s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
         return
     if zones.is_command(text):
@@ -323,6 +323,13 @@ def main():
                     except Exception as e:
                         print("range:", type(e).__name__, e)
                     if not ns.stale:
+                        try:        # ربع وساعة و4 ساعات
+                            large = channel.change(state.setdefault("channelbig", {}),
+                                                   channel.big(api, ns), channel.BIG_ALERT)
+                            if large:
+                                s.tg_send(large)
+                        except Exception as e:
+                            print("big channel:", type(e).__name__, e)
                         turn = ask.trend_change(state.setdefault("trend", {}), ns)
                         if turn:
                             s.tg_send(turn)

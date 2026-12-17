@@ -9,8 +9,15 @@ import channel
 WORDS = {"قناة", "القناة", "قنوات", "رسم", "/channel"}
 
 
+BIG_WORDS = {"قناة كبير", "قناة كبيرة", "القناة الكبيرة", "رسم كبير", "/bigchannel"}
+
+
+def _clean(text):
+    return " ".join((text or "").strip().strip(".!?؟،").split("@")[0].split())
+
+
 def is_command(text):
-    return (text or "").strip().strip(".!?؟،").split("@")[0] in WORDS
+    return _clean(text) in WORDS | BIG_WORDS
 
 
 def draw(r):
@@ -37,9 +44,9 @@ def draw(r):
         pad = (highs - lows) * 0.08
         ax.set_ylim(lows - pad, highs + pad)
         name = {1: "UP", -1: "DOWN", 0: "-"}[w.dir] + (" (broken)" if w.broken else "")
-        ax.set_title(f"SPX {minutes}m  {name}  {cs[-1].c:,.1f}")
+        ax.set_title(f"SPX {channel.BIG.get(minutes, f'{minutes}m')}  {name}  {cs[-1].c:,.1f}")
         ticks = list(range(0, n, max(n // 6, 1)))
-        ax.set_xticks(ticks, [f"{cs[i].t:%H:%M}" for i in ticks])
+        ax.set_xticks(ticks, [f"{cs[i].t:{'%m-%d' if minutes >= 60 else '%H:%M'}}" for i in ticks])
         ax.grid(alpha=0.2)
         ax.yaxis.tick_right()
     fig.tight_layout()
@@ -49,13 +56,14 @@ def draw(r):
     return buf.getvalue()
 
 
-def send(ns, token, chat):
+def send(ns, token, chat, text="", api=None):
     """يرسل الصورة ومعها وصف القنوات. يرجع False إذا ما قدر."""
-    r = channel.read(ns)
+    large = _clean(text) in BIG_WORDS
+    r = channel.big(api, ns) if large else channel.read(ns)
     if not r:
         return False
     res = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
-                        data={"chat_id": chat, "caption": "\n".join(x for x in (channel.line(r), channel.scenario(r),
+                        data={"chat_id": chat, "caption": "\n".join(x for x in (channel.line(r), channel.scenario(r, 60 if large else 3),
                                                                       "الوقت بتوقيت نيويورك") if x)},
                         files={"photo": ("chart.png", draw(r), "image/png")}, timeout=40)
     return res.ok

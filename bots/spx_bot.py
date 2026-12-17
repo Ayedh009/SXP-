@@ -2010,6 +2010,10 @@ class Bot:
                                           channel.read(ns))
                     if turn:
                         tg_send(turn)
+                    turn = channel.change(self.flow_memo.setdefault("channelbig", {}),
+                                          channel.big(self.api, ns), channel.BIG_ALERT)
+                    if turn:
+                        tg_send(turn)
                     r = self.flow_read(ns)
                     if flow.watch(self.flow_memo, r, now):
                         tg_send(flow.message(r))
@@ -2201,7 +2205,7 @@ class Bot:
                             tg_send("⏸️ ما وصلت بيانات الحين، أعد المحاولة بعد دقيقة.", chat)
                         elif digital.is_command(text):
                             tg_send(digital.message(ns), chat)
-                        elif not chart.send(ns, TG_TOKEN, chat):
+                        elif not chart.send(ns, TG_TOKEN, chat, text, self.api):
                             tg_send("⏸️ ما قدرت أرسم الحين.", chat)
                         continue
                     if zones.is_command(text):
@@ -2237,7 +2241,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nمدى / مدى الساعه / مدى ربع — مدى الشمعة وتقدير إغلاقها (مدى نتائج، مدى وقف، مدى شغل)\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nمدى / مدى الساعه / مدى ربع — مدى الشمعة وتقدير إغلاقها (مدى نتائج، مدى وقف، مدى شغل)\nقناة / قناة كبير — رسم القنوات\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")
