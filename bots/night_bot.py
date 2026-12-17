@@ -7,6 +7,7 @@ import json
 import os
 import statistics
 import time
+import traceback
 from datetime import datetime, timedelta, time as dtime
 from types import SimpleNamespace
 
@@ -310,6 +311,7 @@ def main():
                         night_trades.step(state, ns, datetime.now(s.NY))
                     except Exception as e:
                         print("night trades:", type(e).__name__, e)
+                        traceback.print_exc()
                     if not ns.stale:
                         turn = ask.trend_change(state.setdefault("trend", {}), ns)
                         if turn:
