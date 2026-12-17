@@ -172,8 +172,8 @@ def agree(r, side):
     return f"✅ مع قناة {' و'.join(good)}" if good else "⚪ القناة غير واضحة"
 
 
-def scenario(r, frame=3):
-    """سطرين أو ثلاثة: يكمل، يصحح، يضعف."""
+def scenario(r, frame=3, title=True):
+    """ثلاثة شروط من خط الموجة والقمم والقيعان القريبة."""
     w = next((r[m] for m in (frame, 3, 5, 60) if r and m in r and r[m].base), None)
     if not w:
         return ""
@@ -184,20 +184,21 @@ def scenario(r, frame=3):
     top = (max(c.h for c in cs[-20:]) if d == 1 else min(c.l for c in cs[-20:]))
     near = worst(edge(c) for c in cs[-6:])
     deep = worst(edge(c) for c in cs[-30:])
-    over, under, up, down = ("فوق", "تحت", "⬆️", "⬇️") if d == 1 else ("تحت", "فوق", "⬇️", "⬆️")
-    trend, move = ("صعود", "تصحيح") if d == 1 else ("هبوط", "ارتداد")
-    out = [f"🗺 {LABEL[w.minutes]}:", f"{up} {over} {top:,.0f}: يكمل {trend}"]
+    over, under, trend, move, breaks = (("فوق", "تحت", "الصعود", "تصحيح", "كسر") if d == 1
+                                        else ("تحت", "فوق", "الهبوط", "ارتداد", "اختراق"))
+    out = [f"🗺 السيناريو (من فريم {LABEL[w.minutes]}):"] if title else []
+    out.append(f"• إغلاق {over} {top:,.0f}: {trend} مكمل")
     if d * (cs[-1].c - level) < 0:                              # الخط مكسور
-        out.append(f"🔁 {over} {level:,.0f}: يرجع {trend}")
+        out.append(f"• السعر {under} خط الموجة {level:,.0f}: لازم يرجع {over}ه عشان يرجع {trend}")
         if d * (deep - cs[-1].c) < 0:
-            out.append(f"⛔ {under} {deep:,.0f}: يأكد الضعف")
+            out.append(f"• {under} {deep:,.0f}: يأكد ضعف {trend}")
     else:
         if d * (near - level) > 0.3 * w.atr:
-            out.append(f"{down} {under} {near:,.0f}: {move} إلى {level:,.0f}")
+            out.append(f"• {breaks} {near:,.0f} يرجح {move} إلى {level:,.0f} (خط الموجة)")
         else:
-            out.append(f"{down} {under} {level:,.0f}: يضعف ال{trend}")
+            out.append(f"• {breaks} خط الموجة {level:,.0f} يضعف {trend}")
         if d * (level - deep) > 0.3 * w.atr:
-            out.append(f"⛔ {under} {deep:,.0f}: يتأكد الضعف")
+            out.append(f"• {under} {deep:,.0f}: {trend} يضعف")
     return "\n".join(out)
 
 
@@ -209,7 +210,7 @@ def touch(memo, w):
     if memo.get("bar") == stamp:
         return None
     memo["bar"] = stamp
-    name = lambda way: f"{'دعم' if way == 1 else 'مقاومة'} {LABEL[w.minutes]}"
+    name = lambda way: f"خط {'الدعم' if way == 1 else 'المقاومة'} ({LABEL[w.minutes]})"
     watch = memo.get("watch")
     if watch:                               # الخط مثبت من وقت التنبيه حتى ما ينزاح مع السعر
         since = datetime.fromisoformat(watch["t"])
@@ -219,10 +220,10 @@ def touch(memo, w):
         away = wd * (c.c - level)
         if away < -0.2 * atr:
             memo["watch"], memo["armed"] = None, False
-            return f"💥 كسر {name(wd)} ({level:,.0f})"
+            return f"💥 كسر {name(wd)} عند {level:,.1f} | أغلقت {c.c:,.1f}"
         if away > 1.0 * atr:
             memo["watch"], memo["armed"] = None, False
-            return f"↩️ ارتد من {name(wd)} ({level:,.0f})"
+            return f"↩️ ارتد من {name(wd)} عند {level:,.1f} | أغلقت {c.c:,.1f}"
         if k > 15:
             memo["watch"], memo["armed"] = None, False
         return None
@@ -238,15 +239,15 @@ def touch(memo, w):
         if before < -0.2 * atr:             # مكسور من قبل
             return None
         memo["armed"] = False
-        return f"💥 كسر {name(d)} ({level:,.0f})"
+        return f"💥 كسر {name(d)} عند {level:,.1f} | أغلقت {c.c:,.1f}"
     if reach <= 0.5 * atr:
         memo["watch"] = {"t": stamp, "level": level, "slope": w.base[2], "dir": d}
-        return f"⚠️ قريب من {name(d)}: {level:,.0f}\nانتظر ارتداد أو كسر"
+        return f"⚠️ السعر {c.c:,.1f} قريب من {name(d)} عند {level:,.1f}"
     return None
 
 
 def change(memo, r, frames=(3, 5)):
-    """رسالة قصيرة: قرب، ارتد، كسر، أو تغير اتجاه، ومعها السيناريو."""
+    """تنبيه: قرب، ارتد، كسر، أو تغير اتجاه، ومعه السيناريو."""
     if not r:
         return None
     news, frame = [], frames[0]
@@ -266,11 +267,7 @@ def change(memo, r, frames=(3, 5)):
         memo[key] = [w.dir, w.broken, w.anchor.isoformat()]
     if not news:
         return None
-    hour = (_CACHE.get("r") or {}).get(60)
-    if hour and frame < 60:
-        way = -hour.dir if hour.broken else hour.dir
-        news.append(f"الساعة: {'🟢 صاعدة' if way > 0 else '🔴 هابطة' if way < 0 else '⚪'}")
-    return "\n".join(news + ["", scenario(r, frame)])
+    return "\n".join(news + [scenario(r, frame, title=False)])
 
 
 def signal(r):
