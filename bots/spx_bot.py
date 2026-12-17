@@ -331,6 +331,22 @@ def main_trend(hours, daily, now, k=2):
             "zlo": min(fib[1], fib[2]), "zhi": max(fib[1], fib[2]), "retest": retest}
 
 
+def short_signal(ns, side, name, score, entry, sl, tp1, tp2, mkt):
+    """رسالة دخول مختصرة (سطر التوقيت ينضاف تلقائياً عند الإرسال)."""
+    d = (getattr(ns, "trend", None) or {}).get("dir")
+    if not d:
+        trend = "🧭 المسار غير واضح"
+    elif (side == "CALL") == (d > 0):
+        trend = "✅ مع المسار الرئيسي"
+    else:
+        trend = f"⚠️ تصحيح عكس المسار {'الهابط' if d < 0 else 'الصاعد'}"
+    market = {1: " | QQQ/SPY معها", -1: " | QQQ/SPY عكسها", 0: " | QQQ/SPY محايد"}.get(mkt, "")
+    return (f"{'🟢' if side == 'CALL' else '🔴'} {side} — {name} | {strength(score)} ({score}/4)\n"
+            f"{trend}{market}\n"
+            f"الدخول: {f(entry)} | الوقف: {f(sl)}\n"
+            f"الأهداف: {f(tp1)} ثم {f(tp2)}")
+
+
 def trend_text(tr, side, price):
     """وصف الإشارة بالنسبة للمسار: مع المسار، أو صفقة تصحيح. side=None للتقرير."""
     if not tr or not tr["dir"]:
@@ -1475,27 +1491,8 @@ class Bot:
             sweep_txt = (f"💧 سبقه سحب سيولة ({sw[0]} عند {f(sw[1])})" if sw
                          else "💧 بدون سحب سيولة")
             cb = self.ctx_block(ns, tside)
-            self.q(
-                f"{title}\n━━━━━━━━━━━━━━\n"
-                f"{trend_text(getattr(ns, 'trend', None), tside, ns.price)}\n\n"
-                f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
-                f"{flags_text(fl)}\n"
-                f"{sweep_txt}\n\n"
-                f"المنطقة (جسم شمعة الرفض): {f(bot)} – {f(top)}\n"
-                f"{extreme}\n"
-                f"طول الذيل: {wick_pct:.0f}% من الشمعة\n"
-                f"{role} | {inval}\n\n"
-                f"الاتجاه: {tside}\n"
-                f"سعر الدخول (إغلاق التأكيد): {f(entry)}\n"
-                f"وقف الخسارة: {f(sl)}\n"
-                f"الهدف الأول 1R: {f(tp1)}\n"
-                f"الهدف الثاني 2R: {f(tp2)}\n"
-                f"السعر الآن: {f(ns.price)}"
-                f"{cb}\n\n"
-                f"{stamp(ns, rej.t, 'شمعة الرفض', full=False)}\n"
-                f"{stamp(ns, conf.t, 'شمعة التأكيد')}\n\n"
-                "⚠️ إشارة آلية للمساعدة وليست نصيحة مالية؛ التزم بإدارة المخاطر."
-            )
+            self.q(short_signal(ns, tside, "RB", score, entry, sl, tp1, tp2,
+                                     self.mkt_align(ns, tside)))
 
     # ---- إشارة اختراق الشمعة الأولى (Opening Range Breakout) ----
     def check_orb(self, ns):
@@ -1548,22 +1545,8 @@ class Bot:
 
             emoji = "🟢" if long else "🔴"
             cb = self.ctx_block(ns, side)
-            self.q(
-                f"🚀 اختراق الشمعة الأولى — {side} {emoji}\n━━━━━━━━━━━━━━\n"
-                f"{trend_text(getattr(ns, 'trend', None), side, ns.price)}\n\n"
-                f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
-                f"{flags_text(fl)}\n\n"
-                f"الشمعة الأولى: قمة {f(hi)} | قاع {f(lo)} (مدى {f(hi - lo)})\n"
-                f"السبب: إغلاق شمعة 5 دقائق {'فوق القمة' if long else 'تحت القاع'} "
-                f"عند {f(c.c)}\n\n"
-                f"سعر الدخول: {f(entry)}\nوقف الخسارة: {f(sl)}\n"
-                f"الهدف الأول TP1 (1R): {f(tp1)}\nالهدف الثاني TP2 (2R): {f(tp2)}\n"
-                f"السعر الآن: {f(ns.price)}"
-                f"{cb}\n\n"
-                f"{stamp(ns, first.t, 'الشمعة الأولى', full=False)}\n"
-                f"{stamp(ns, c.t, 'شمعة الاختراق')}\n\n"
-                "⚠️ إشارة آلية للمساعدة وليست نصيحة مالية؛ التزم بإدارة المخاطر."
-            )
+            self.q(short_signal(ns, side, "كسر الشمعة الأولى", score, entry, sl, tp1, tp2,
+                                self.mkt_align(ns, side)))
 
     # ---- إشارة Σ (سيغما) على فريم 5 دقائق ----
     def check_sigma(self, ns):
@@ -1756,21 +1739,8 @@ class Bot:
                      else "💧 بدون سحب سيولة")
         emoji = "🟢" if long else "🔴"
         cb = self.ctx_block(ns, side)
-        self.q(
-            f"🚨 إشارة {side} {emoji}\n━━━━━━━━━━━━━━\n"
-                f"{trend_text(getattr(ns, 'trend', None), side, ns.price)}\n\n"
-            f"⭐ الدرجة: {strength(score)} ({score}/4)\n"
-            f"{flags_text(fl)}\n"
-            f"{sweep_txt}\n\n"
-            f"السبب: ارتداد من {z.name} ({f(z.lo)} – {f(z.hi)}) مع إغلاق شمعة مؤكد\n"
-            f"سعر الدخول: {f(entry)}\nوقف الخسارة: {f(sl)}\n"
-            f"الهدف الأول TP1 (1R): {f(tp1)}\nالهدف الثاني TP2 (2R): {f(tp2)}\n"
-            f"{cb}\n\n"
-            f"{stamp(ns, k.t, 'شمعة التأكيد')}\n"
-            f"🧱 {z.name} على شمعة: {hm(z.t)} نيويورك\n"
-            f"💱 السعر الآن: {f(ns.price)} ({ns.price - entry:+.2f} عن سعر الدخول)\n\n"
-            "⚠️ إشارة آلية للمساعدة وليست نصيحة مالية؛ التزم بإدارة المخاطر."
-        )
+        self.q(short_signal(ns, side, z.name, score, entry, sl, tp1, tp2,
+                            self.mkt_align(ns, side)))
 
     def track_trades(self, ns):
         for tr in self.trades:
