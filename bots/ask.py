@@ -162,8 +162,9 @@ def answer(ns, want, asked):
         L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d}.")
     wave = channel.read(ns)
     L.append(channel.line(wave))
+    L.append(channel.scenario(wave))
     for side in (("CALL", "PUT") if want == "BOTH" else (want,)):
         rows = plan(ns, side, ups, downs)
         rows.insert(1, channel.agree(wave, side))
         L += [""] + [x for x in rows if x]
-    return "\n".join(L)
+    return "\n".join(x for i, x in enumerate(L) if x or (i and L[i - 1]))

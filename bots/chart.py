@@ -55,6 +55,7 @@ def send(ns, token, chat):
     if not r:
         return False
     res = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
-                        data={"chat_id": chat, "caption": channel.line(r) + "\nالوقت بتوقيت نيويورك"},
+                        data={"chat_id": chat, "caption": "\n".join(x for x in (channel.line(r), channel.scenario(r),
+                                                                      "الوقت بتوقيت نيويورك") if x)},
                         files={"photo": ("chart.png", draw(r), "image/png")}, timeout=40)
     return res.ok
