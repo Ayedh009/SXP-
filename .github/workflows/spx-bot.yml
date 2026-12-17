@@ -67,6 +67,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TRADES_CHAT_ID: ${{ secrets.TRADES_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           CI_WINDOWS: "1"
           TEST_MINUTES: ${{ github.event.inputs.test_minutes }}

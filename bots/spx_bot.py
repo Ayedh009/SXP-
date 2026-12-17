@@ -40,6 +40,7 @@ import ask
 import clock
 import flow
 import follow
+import trades_group
 import liquidity
 import zones
 import hero
@@ -2092,6 +2093,11 @@ class Bot:
                         text, info = self.close_text(ns, CLOSE_MIN[kind])
                         self.preds.append(info)
                         tg_send(text)
+            try:       # قروب الصفقات
+                trades_group.sync(self.trades, ns, tg_send)
+            except Exception as e:
+                log.exception("قروب الصفقات")
+                self.alert_error("قروب الصفقات", e)
 
     def run(self, until=None):
         """until: وقت التوقف (datetime بتوقيت نيويورك)، أو None للتشغيل الدائم"""
