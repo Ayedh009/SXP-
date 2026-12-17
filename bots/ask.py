@@ -1,4 +1,8 @@
 """سيناريو عند الطلب: ترسل "كول" أو "بوت" أو "تحليل" ويرد البوت بمستويات قريبة من السعر الحالي."""
+from datetime import datetime
+
+LOCKS = {}              # مستوى الدخول المثبّت لكل اتجاه، حتى ما يتحرك مع السعر
+LOCK_MINUTES = 90
 CALL_WORDS = {"كول", "call", "/call"}
 PUT_WORDS = {"بوت", "put", "/put"}
 BOTH_WORDS = {"تحليل", "سيناريو", "/now"}
@@ -89,72 +93,71 @@ def stop_distance(ns):
     return max(ns.atr5, 3.0)        # مسافة الوقف بالنقاط
 
 
+def locked(ns, side, ups, downs):
+    """خطة ثابتة: نفس مستوى الدخول يبقى حتى يتحقق ثم يضرب وقفه أو هدفه الثاني، أو تنتهي مدته."""
+    call = side == "CALL"
+    sgn = 1 if call else -1
+    candles = getattr(ns, "night", None) or ns.closed
+    last = candles[-1].t
+    p = LOCKS.get(side)
+    if p and p["day"] == str(ns.day):
+        hit = datetime.fromisoformat(p["hit"]) if p["hit"] else None
+        for c in candles:
+            if c.t <= datetime.fromisoformat(p["made"]):
+                continue
+            if hit is None:
+                if (c.c - p["level"]) * sgn > 0:
+                    hit, p["hit"] = c.t, c.t.isoformat()
+            elif c.t > hit:
+                failed = (c.c - p["stop"]) * sgn < 0
+                done = ((c.h if call else c.l) - p["t2"]) * sgn >= 0
+                if failed or done:
+                    p = None
+                    break
+        if p:
+            since = datetime.fromisoformat(p["hit"] or p["made"])
+            if (last - since).total_seconds() <= LOCK_MINUTES * 60:
+                return p
+    (name, l1), (_, l2), (_, l3) = ups if call else downs
+    p = {"day": str(ns.day), "made": last.isoformat(), "hit": None, "name": name,
+         "level": l1, "t1": l2, "t2": l3, "stop": l1 - sgn * stop_distance(ns)}
+    LOCKS[side] = p
+    return p
+
+
 def plan(ns, side, ups, downs):
     call = side == "CALL"
-    ahead, behind = (ups, downs) if call else (downs, ups)
-    (n1, l1), (_, l2), (_, l3) = ahead
-    bn, bl = behind[0]
-    buf = stop_distance(ns)
-    stop_break = l1 - buf if call else l1 + buf          # بعد الاختراق: رجوع خلف المستوى
-    stop_bounce = bl - buf if call else bl + buf         # بعد الارتداد: كسر المستوى
-    above, green = ("فوق", "خضراء") if call else ("تحت", "حمراء")
-    want = 1 if call else -1
+    sgn = 1 if call else -1
+    p = locked(ns, side, ups, downs)
+    above, back = ("فوق", "تحت") if call else ("تحت", "فوق")
     v = votes(ns)
-    agree = sum(x == want for _, x in v)
-    against = sum(x == -want for _, x in v)
-    if agree >= 3 and against <= 1:
-        verdict = "✅ الاتجاه اللحظي معك"
-    elif against >= 3:
-        verdict = "⛔ عكس الاتجاه اللحظي — الأفضل تنتظر"
+    agree = sum(x == sgn for _, x in v)
+    against = sum(x == -sgn for _, x in v)
+    mark = "✅ مع الاتجاه" if agree >= 3 and against <= 1 else "⛔ عكس الاتجاه" if against >= 3 else "⚠️ مختلط"
+    level = f"{p['level']:,.1f}"
+    if not p["hit"]:
+        status = f"⏳ الشرط: إغلاق 5د {above} {level}"
     else:
-        verdict = "⚠️ مختلط — لا تدخل إلا بعد تأكيد الشمعة"
-    return [
-        f"{'🟢 CALL' if call else '🔴 PUT'} — {verdict} ({agree} من {len(v)} معك)",
-        f"① اختراق: إغلاق 5د {above} {l1:,.1f} ({n1}، يبعد {abs(l1 - ns.price):.1f})",
-        f"    الأهداف {l2:,.1f} ثم {l3:,.1f} | الوقف {stop_break:,.1f}",
-        f"② ارتداد: السعر يلمس {bl:,.1f} ({bn}) وتغلق شمعة {green}",
-        f"    الهدف {l1:,.1f} | الوقف {stop_bounce:,.1f}",
-        f"XSP تقريباً: اختراق {l1 / 10:,.2f} | ارتداد {bl / 10:,.2f}",
-    ]
-
-
-def summary(ns, want, ups, downs):
-    """الخلاصة في آخر الرسالة: الاتجاه، الدخول، الأهداف، الوقف، مع أو ضد."""
-    v = votes(ns)
-    up, down = sum(x > 0 for _, x in v), sum(x < 0 for _, x in v)
-    trend = "CALL" if up >= 3 and down <= 1 else "PUT" if down >= 3 and up <= 1 else None
-    direction = {"CALL": "صاعد 🟢", "PUT": "هابط 🔴", None: "مختلط ⚪"}[trend]
-    out = ["📌 الخلاصة", f"الاتجاه: {direction}"]
-    if want == "BOTH" and trend is None:
-        return out + [f"الدخول: CALL فوق {ups[0][1]:,.1f} أو PUT تحت {downs[0][1]:,.1f}",
-                      f"الأهداف: CALL {ups[1][1]:,.1f} | PUT {downs[1][1]:,.1f}",
-                      "الوقف: الرجوع خلف مستوى الدخول (تفاصيله فوق)",
-                      "مع أو ضد: ⚠️ ما فيه اتجاه واضح، انتظر"]
-    side = trend if want == "BOTH" else want
-    call = side == "CALL"
-    ahead = ups if call else downs
-    buf = stop_distance(ns)
-    l1 = ahead[0][1]
-    stance = ("⚠️ مختلط، انتظر التأكيد" if trend is None
-              else "✅ مع الاتجاه" if side == trend else "⛔ ضد الاتجاه، الأفضل تنتظر")
-    return out + [f"الدخول: {side} بعد إغلاق 5د {'فوق' if call else 'تحت'} {l1:,.1f}",
-                  f"الأهداف: {ahead[1][1]:,.1f} ثم {ahead[2][1]:,.1f}",
-                  f"الوقف: {l1 - buf if call else l1 + buf:,.1f}",
-                  f"مع أو ضد: {stance}"]
+        at = f"{datetime.fromisoformat(p['hit']):%H:%M}"
+        if (ns.price - p["t1"]) * sgn >= 0:
+            status = f"⛔ فات الدخول (تفعّل {at} من {level})، لا تلحق"
+        elif (ns.price - p["level"]) * sgn < 0:
+            status = f"⚠️ تفعّل {at} ثم رجع السعر {back} {level}، لا تدخل الحين"
+        else:
+            status = f"✔️ تحقق الشرط: شمعة {at} أغلقت {above} {level}"
+    return [f"{'🟢 CALL' if call else '🔴 PUT'} — {mark}",
+            status,
+            f"الوقف {p['stop']:,.1f} | الأهداف {p['t1']:,.1f} ثم {p['t2']:,.1f}"]
 
 
 def answer(ns, want, asked):
     """asked: وقت رسالتك (نيويورك)."""
     ups, downs = levels(ns)
-    L = [f"🎯 سيناريو عند طلبك — {asked:%H:%M} نيويورك", "━━━━━━━━━━━━━━"]
+    now = trend(ns)
+    direction = {"UP": "صاعد 🟢", "DOWN": "هابط 🔴", None: "مختلط ⚪"}[now]
+    L = [f"🎯 {asked:%H:%M} نيويورك | SPX {ns.price:,.1f} | {direction}"]
     if ns.stale:
-        L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d} للتجربة فقط.")
-    L += [f"SPX: {ns.price:,.2f}  (XSP ≈ {ns.price / 10:,.2f})",
-          f"مقاومة: {ups[0][1]:,.1f} ← {ups[1][1]:,.1f}",
-          f"دعم: {downs[0][1]:,.1f} ← {downs[1][1]:,.1f}",
-          " | ".join(f"{n} {'🟢' if x > 0 else '🔴' if x < 0 else '⚪'}" for n, x in votes(ns)), ""]
+        L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d}.")
     for side in (("CALL", "PUT") if want == "BOTH" else (want,)):
-        L += plan(ns, side, ups, downs) + [""]
-    L.append("⚠️ مستويات للمساعدة على قرارك، مو توصية مضمونة.")
-    L += ["━━━━━━━━━━━━━━"] + summary(ns, want, ups, downs)
+        L += [""] + plan(ns, side, ups, downs)
     return "\n".join(L)

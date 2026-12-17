@@ -785,6 +785,7 @@ class Bot:
                 "preds": [_enc(p) for p in self.preds],
                 "last_signal": {k: v.isoformat() for k, v in self.last_signal.items()},
                 "trades": [_enc(tr) for tr in self.trades],
+                "locks": ask.LOCKS,
             }
             with open(STATE_FILE, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, ensure_ascii=False)
@@ -817,30 +818,39 @@ class Bot:
             self.preds = [_dec(p, ["t"]) for p in d.get("preds", [])]
             self.last_signal = {k: datetime.fromisoformat(v) for k, v in d["last_signal"].items()}
             self.trades = [_dec(tr, ["from", "tp1_t"]) for tr in d["trades"]]
+            ask.LOCKS.update(d.get("locks", {}))
             log.info("تم استرجاع حالة اليوم")
         except Exception:
             log.exception("تعذر استرجاع الحالة")
 
     # ---- الرسائل: دمج التنبيهات المتقاربة في رسالة واحدة ----
-    def q(self, text):
-        self.outbox.append(text)
+    def q(self, text, trade=False):
+        self.outbox.append((text, trade))
 
     def flush(self):
         if not self.outbox:
             return
+        items, self.outbox = self.outbox, []
         sep = "\n\n──────────────\n\n"
-        chunks, cur = [], ""
-        for m in self.outbox:
-            if cur and len(cur) + len(sep) + len(m) > 3800:
-                chunks.append(cur)
-                cur = m
-            else:
-                cur = cur + sep + m if cur else m
-        if cur:
-            chunks.append(cur)
-        self.outbox = []
-        for c in chunks:
-            tg_send(c)
+
+        def send(texts, chats):
+            cur = ""
+            for m in texts:
+                if cur and len(cur) + len(sep) + len(m) > 3800:
+                    for c in chats:
+                        tg_send(cur, c)
+                    cur = m
+                else:
+                    cur = cur + sep + m if cur else m
+            if cur:
+                for c in chats:
+                    tg_send(cur, c)
+
+        # لما يكون فيه قروب للصفقات: رسائل الصفقات ما تروح للقروب الأساسي (الخاص فقط)
+        split = bool(trades_group.CHAT)
+        send([t for t, trade in items if not (trade and split)], TG_CHATS)
+        send([t for t, trade in items if trade and split],
+             [c for c in TG_CHATS if not c.startswith("-")])
 
     def alert_error(self, where, e):
         key = f"{where}:{type(e).__name__}"
@@ -1138,61 +1148,21 @@ class Bot:
 
     # ---- التقرير الساعي ----
     def report_text(self, ns):
-        t = ns.now.strftime("%H:%M")
-        ctrl_side = "فوق" if ns.price > ns.control else "تحت"
         if ns.price > ns.control and ns.bias1h >= 0:
             direction = "صاعد 🟢"
         elif ns.price < ns.control and ns.bias1h <= 0:
             direction = "هابط 🔴"
         else:
             direction = "متذبذب ⚪"
-        vix_line = "غير متاح"
-        if ns.vix is not None:
-            chg = f" ({ns.vix_chg:+.2f}%)" if ns.vix_chg is not None else ""
-            vix_line = f"{ns.vix:.2f}{chg} — {vix_reading(ns.vix)}"
-
-        L = [
-            f"📊 تقرير الجلسة الأمريكية — {t} (توقيت نيويورك)",
-            "━━━━━━━━━━━━━━",
-            "🩺 نبض السوق",
-            f"السعر: {f(ns.price)}",
-            f"الاتجاه: {direction}  |  التغير: {ns.change_pct:+.2f}%",
-            f"السعر {ctrl_side} خط الكنترول ({f(ns.control)})",
-            f"VIX: {vix_line}",
-            f"فريم الساعة: {bias_text(ns.bias1h)}",
-            trend_text(ns.trend, None, ns.price),
-        ]
-        cb = self.ctx_block(ns, None)
-        if cb:
-            L += cb.strip().split("\n")
-        L += [
-            "",
-            "📏 نطاقات الحركة",
-            f"المدى اليومي المعتاد (ADR): {f(ns.adr)} نقطة",
-            f"المستهلك: {f(ns.range_today)} نقطة ({ns.consumed:.0f}%)",
-            f"المتبقي المتاح: {f(ns.remaining)} نقطة",
-            f"متوسط المدى الحقيقي (ATR) لساعة: {f(ns.atr1h)}",
-        ]
-        if ns.remaining < ns.atr1h:
-            L.append("⚠️ الحركة المتبقية محدودة؛ اختر عقداً أقرب للسعر وهدفاً أصغر.")
-        else:
-            L.append(f"💡 يمكن استهداف حركة حتى نحو {f(ns.remaining)} نقطة من المدى المتبقي.")
-        L += ["", "🎯 مستويات التداول اليومية"]
+        d = (ns.trend or {}).get("dir")
+        main = "هابط 🔴" if d and d < 0 else "صاعد 🟢" if d else "غير واضح"
+        L = [f"📊 {ns.now:%H:%M} نيويورك | SPX {f(ns.price)} ({ns.change_pct:+.2f}%)",
+             f"الآن: {direction} | المسار الرئيسي: {main}"]
         if ns.pivot is not None:
-            L += [f"المقاومة: {f(ns.r1)}", f"نقطة التحول (Pivot): {f(ns.pivot)}",
-                  f"الدعم: {f(ns.s1)}"]
-        else:
-            L.append("غير متاحة (لا توجد بيانات جلسة سابقة)")
-        L += [
-            "", "⚖️ مستويات MGT للتوازن",
-            f"سعر التوازن (منتصف مدى اليوم): {f(ns.mid)}",
-            f"منطقة جني أرباح الشراء: {f(ns.buy_tp[0])} – {f(ns.buy_tp[1])}",
-            f"منطقة جني أرباح البيع: {f(ns.sell_tp[0])} – {f(ns.sell_tp[1])}",
-            "", "🏁 أقرب الأهداف",
-            f"قمة اليوم: {f(ns.day_high)} (تبعد {f(ns.day_high - ns.price)} نقطة)",
-            f"قاع اليوم: {f(ns.day_low)} (يبعد {f(ns.price - ns.day_low)} نقطة)",
-        ]
-        L += ["", stamp(ns, ns.last_t, "آخر شمعة في البيانات")]
+            L.append(f"مقاومة {f(ns.r1)} | دعم {f(ns.s1)}")
+        L.append(f"قمة {f(ns.day_high)} | قاع {f(ns.day_low)}")
+        vix = f" | VIX {ns.vix:.2f}" if ns.vix is not None else ""
+        L.append(f"باقي من حركة اليوم: {f(ns.remaining)} نقطة{vix}")
         return "\n".join(L)
 
     # ---- تنبيهات الإغلاق (30 / 20 / 15 / 10 دقيقة) ----
@@ -1247,46 +1217,11 @@ class Bot:
         liq = liquidity.load(ns.now)
         extra = ([note] if note else []) + (["", "💧 سيولتك اليوم:", *liquidity.lines(liq, ns.price)] if liq else [])
 
-        if minutes_left in CLOSE_SHORT:
-            L = [
-                f"⚡ تنبيه الإغلاق — باقي {minutes_left} دقيقة",
-                "━━━━━━━━━━━━━━",
-                f"السعر الحالي: {f(ns.price)}",
-                f"المتوقع للإغلاق: {f(pred)} ({diff:+.2f} نقطة)",
-                f"التوصية: {rec}",
-            ] + extra
-            if ks:
-                L += [""] + strike_lines(side, ns.price, ks)
-            cb = self.ctx_block(ns, cside, compact=True)
-            if cb:
-                L += ["", cb.strip()]
-            L += ["", stamp(ns, ns.last_t, "آخر شمعة في البيانات", full=False),
-                  "⚠️ تقدير إحصائي وليس نصيحة مالية."]
-        else:
-            L = [
-                f"⚡ تنبيه الإغلاق — باقي {minutes_left} دقيقة",
-                "━━━━━━━━━━━━━━",
-                f"السعر الحالي: {f(ns.price)}",
-                f"الاتجاه الأخير (زخم آخر 30 دقيقة): {direction}"
-                + (" — للعلم فقط" if minutes_left == 30 else ""),
-                f"السعر مقابل VWAP: {'فوقه' if ns.price > ns.vwap else 'تحته'} ({f(ns.vwap)})",
-                f"السعر المتوقع للإغلاق: {f(pred)}  ({diff:+.2f} نقطة)",
-                f"أقرب سيولة: قمة اليوم {f(ns.day_high)} | قاع اليوم {f(ns.day_low)}",
-                f"التوصية: {rec}",
-            ] + extra
-            if ks:
-                L += [""] + strike_lines(side, ns.price, ks)
-            cb = self.ctx_block(ns, cside)
-            if cb:
-                L += ["", cb.strip()]
-            L += [
-                "",
-                stamp(ns, ns.last_t, "آخر شمعة في البيانات"),
-                "",
-                ("⚠️ تقدير إحصائي مبني على رجوع السعر لمتوسط اليوم، وليس توقعاً مضموناً."
-                 if minutes_left == 30 else
-                 "⚠️ هذا تقدير إحصائي مبني على الزخم والسيولة وليس توقعاً مضموناً."),
-            ]
+        L = [f"⚡ باقي {minutes_left} دقيقة | SPX {f(ns.price)}",
+             f"المتوقع للإغلاق: {f(pred)} ({diff:+.2f})",
+             f"التوصية: {rec}"] + extra
+        if ks:
+            L += [""] + strike_lines(side, ns.price, ks)
         info = {"alert": str(minutes_left), "t": ns.now, "price": ns.price,
                 "pred": pred, "side": side,
                 "k_safe": ks["safe"] if ks else None,
@@ -1492,7 +1427,7 @@ class Bot:
                          else "💧 بدون سحب سيولة")
             cb = self.ctx_block(ns, tside)
             self.q(short_signal(ns, tside, "RB", score, entry, sl, tp1, tp2,
-                                     self.mkt_align(ns, tside)))
+                                     self.mkt_align(ns, tside)), trade=True)
 
     # ---- إشارة اختراق الشمعة الأولى (Opening Range Breakout) ----
     def check_orb(self, ns):
@@ -1546,7 +1481,7 @@ class Bot:
             emoji = "🟢" if long else "🔴"
             cb = self.ctx_block(ns, side)
             self.q(short_signal(ns, side, "كسر الشمعة الأولى", score, entry, sl, tp1, tp2,
-                                self.mkt_align(ns, side)))
+                                self.mkt_align(ns, side)), trade=True)
 
     # ---- إشارة Σ (سيغما) على فريم 5 دقائق ----
     def check_sigma(self, ns):
@@ -1634,7 +1569,7 @@ class Bot:
                 f"{stamp(ns, rej.t, 'شمعة Σ')}\n\n"
                 "⚠️ الاحتمال تقدير مبني على جودة الشمعة والتقاطعات وليس نسبة مثبتة؛ "
                 "قارنه بنتائج /stats مع الوقت. وليست نصيحة مالية."
-            )
+            , trade=True)
 
     def finish_sigma(self, s, result, t):
         s["done"] = True
@@ -1666,7 +1601,7 @@ class Bot:
                        f"الدخول: {f(s['entry'])} → الهدف: {f(s['target'])} "
                        f"({s['exp']:+.1f} نقطة)\n"
                        f"خلال أقل من {mins:.0f} دقيقة (النافذة المتوقعة {s['lo']}-{s['hi']} د)\n"
-                       + stamp(ns, hit_candle.t, "عند شمعة", full=False))
+                       + stamp(ns, hit_candle.t, "عند شمعة", full=False), trade=True)
             elif ns.now >= end + timedelta(minutes=5):
                 self.finish_sigma(s, "MISS", ns.now)
 
@@ -1693,7 +1628,7 @@ class Bot:
                            f"أُغلقت شمعة {'تحت' if up else 'فوق'} الصندوق "
                            f"({f(b['lo'])} – {f(b['hi'])}) عند {f(c.c)}\n"
                            "الإشارة لم تعد صالحة." + extra + "\n"
-                           + stamp(ns, c.t, "شمعة الإلغاء"))
+                           + stamp(ns, c.t, "شمعة الإلغاء"), trade=True)
                     break
                 touch = (c.l <= b["hi"]) if up else (c.h >= b["lo"])
                 if touch and not b["retested"]:
@@ -1703,7 +1638,7 @@ class Bot:
                            f"{'فوقه' if up else 'تحته'} ({f(c.c)})\n"
                            f"الصندوق ما زال صالحاً؛ يُلغى بإغلاق "
                            f"{'تحت ' + f(b['lo']) if up else 'فوق ' + f(b['hi'])}\n"
-                           + stamp(ns, c.t, "شمعة إعادة الاختبار"))
+                           + stamp(ns, c.t, "شمعة إعادة الاختبار"), trade=True)
 
     def open_trade(self, side, z, k, ns):
         last = self.last_signal.get(side)
@@ -1740,7 +1675,7 @@ class Bot:
         emoji = "🟢" if long else "🔴"
         cb = self.ctx_block(ns, side)
         self.q(short_signal(ns, side, z.name, score, entry, sl, tp1, tp2,
-                            self.mkt_align(ns, side)))
+                            self.mkt_align(ns, side)), trade=True)
 
     def track_trades(self, ns):
         for tr in self.trades:
@@ -1765,25 +1700,25 @@ class Bot:
                     self.close_trade(tr, "SL", tr["sl"], c.t)
                     self.q(f"🛑 ضُرب وقف الخسارة لصفقة {tag}\n"
                            f"الدخول: {f(tr['entry'])} | الوقف: {f(tr['sl'])}\n"
-                           + stamp(ns, c.t, "عند شمعة", full=False))
+                           + stamp(ns, c.t, "عند شمعة", full=False), trade=True)
                     break
                 if hit1 and not was_tp1:
                     tr["tp1_hit"] = True
                     tr["tp1_t"] = c.t
                     self.q(f"🎯 تحقق الهدف الأول لصفقة {tag} ✅\n"
                            f"TP1: {f(tr['tp1'])} — يُنصح بنقل الوقف إلى سعر الدخول.\n"
-                           + stamp(ns, c.t, "عند شمعة", full=False))
+                           + stamp(ns, c.t, "عند شمعة", full=False), trade=True)
                     tr["sl"] = tr["entry"]
                 if hit2:
                     self.close_trade(tr, "TP2", tr["tp2"], c.t)
                     self.q(f"🎯🎯 تحقق الهدف الثاني لصفقة {tag} ✅\n"
                            f"TP2: {f(tr['tp2'])} — الصفقة مكتملة.\n"
-                           + stamp(ns, c.t, "عند شمعة", full=False))
+                           + stamp(ns, c.t, "عند شمعة", full=False), trade=True)
                     break
                 if was_tp1 and c.t > tr["tp1_t"] and (c.l <= tr["sl"] if long else c.h >= tr["sl"]):
                     self.close_trade(tr, "TP1_BE", tr["entry"], c.t)
                     self.q(f"↩️ أُغلقت صفقة {tag} عند الدخول بعد تحقق الهدف الأول.\n"
-                           + stamp(ns, c.t, "عند شمعة", full=False))
+                           + stamp(ns, c.t, "عند شمعة", full=False), trade=True)
                     break
 
             # تحذير انعكاس: الصفقة تنقلب قبل الوصول للهدف الأول (بدون تقييد عدد الصفقات)
@@ -1813,7 +1748,7 @@ class Bot:
                        f"الهدف الأول: {f(tr['tp1'])}\n"
                        f"السعر الآن: {f(ns.price)}\n"
                        "الصفقة قد تنقلب قبل الهدف؛ فكّر في تقليل المخاطرة أو الخروج.\n"
-                       + stamp(ns, ns.last_t, "آخر شمعة في البيانات"))
+                       + stamp(ns, ns.last_t, "آخر شمعة في البيانات"), trade=True)
 
     # ---- نهاية اليوم: إغلاق الصفقات المتبقية وتسجيل التوقعات والملخص ----
     def end_of_day(self, ns):
