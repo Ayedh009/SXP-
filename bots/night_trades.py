@@ -41,7 +41,7 @@ def _track(tr, candles):
 
 def step(state, ns, now):
     """تُستدعى مع كل فحص: تغير القناة، متابعة الصفقات، وإشارة جديدة."""
-    trades = state.setdefault("trades", [])
+    trades = state.setdefault("night_trades", [])
     r = channel.read(ns)
     k = ns.closed[-1]
     fresh = now - k.t <= timedelta(minutes=12)      # ما ندخل على بيانات متأخرة
@@ -78,7 +78,7 @@ def step(state, ns, now):
                  f"الدخول: {entry:,.1f} | الوقف: {stop:,.1f}\n"
                  f"الأهداف: {tr['tp1']:,.1f} ثم {tr['tp2']:,.1f}")
     trades_group.sync(trades, ns, s.tg_send)
-    state["trades"] = trades[-20:]
+    state["night_trades"] = trades[-20:]
 
     # توجه الليل كل ساعة
     hour = f"{now:%Y-%m-%d %H}"
@@ -89,7 +89,7 @@ def step(state, ns, now):
 
 
 def summary(state, since):
-    rows = [t for t in state.get("trades", []) if datetime.fromisoformat(t["seen"]) >= since]
+    rows = [t for t in state.get("night_trades", []) if datetime.fromisoformat(t["seen"]) >= since]
     if not rows:
         return "صفقات الليل: ما طلعت صفقة"
     total = sum(t.get("points", 0) for t in rows)
