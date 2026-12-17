@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import requests
 
 import ask
+import channel
 import clock
+import night_trades
 import flow
 import follow
 import liquidity
@@ -175,6 +177,9 @@ def session_alerts(state, now):
             lines.append(f"لندن تكمل اتجاه طوكيو {STATS['london_follows']:.0f}% من الليالي")
         if key == "us" and STATS.get("day_follows"):
             lines.append(f"النهار يكمل اتجاه الليل {STATS['day_follows']:.0f}% من الأيام")
+        if key == "us":
+            lines.append(night_trades.summary(state, datetime.combine(
+                day - timedelta(days=1), dtime(16, 40), s.NY)))
         s.tg_send("\n".join(lines))
         state["sent"] = state["sent"][-20:] + [tag]
 
@@ -272,6 +277,10 @@ def main():
                 ns = snapshot()
                 if ns:
                     follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
+                    try:
+                        night_trades.step(state, ns, datetime.now(s.NY))
+                    except Exception as e:
+                        print("night trades:", type(e).__name__, e)
                     if not ns.stale:
                         turn = ask.trend_change(state.setdefault("trend", {}), ns)
                         if turn:

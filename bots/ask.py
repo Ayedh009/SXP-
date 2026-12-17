@@ -1,6 +1,8 @@
 """سيناريو عند الطلب: ترسل "كول" أو "بوت" أو "تحليل" ويرد البوت بمستويات قريبة من السعر الحالي."""
 from datetime import datetime
 
+import channel
+
 LOCKS = {}              # مستوى الدخول المثبّت لكل اتجاه، حتى ما يتحرك مع السعر
 LOCK_MINUTES = 90
 CALL_WORDS = {"كول", "call", "/call"}
@@ -158,6 +160,10 @@ def answer(ns, want, asked):
     L = [f"🎯 {asked:%H:%M} نيويورك | SPX {ns.price:,.1f} | {direction}"]
     if ns.stale:
         L.append(f"⏸️ السوق مغلق. هذا على آخر جلسة {ns.day:%Y-%m-%d}.")
+    wave = channel.read(ns.closed, ns.atr5)
+    L.append(channel.line(wave))
     for side in (("CALL", "PUT") if want == "BOTH" else (want,)):
-        L += [""] + plan(ns, side, ups, downs)
+        rows = plan(ns, side, ups, downs)
+        rows.insert(1, channel.agree(wave, side))
+        L += [""] + [x for x in rows if x]
     return "\n".join(L)

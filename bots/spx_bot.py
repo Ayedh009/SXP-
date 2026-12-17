@@ -41,6 +41,7 @@ import clock
 import flow
 import follow
 import trades_group
+import channel
 import liquidity
 import zones
 import hero
@@ -340,6 +341,9 @@ def short_signal(ns, side, name, score, entry, sl, tp1, tp2, mkt):
         trend = "✅ مع المسار الرئيسي"
     else:
         trend = f"⚠️ تصحيح عكس المسار {'الهابط' if d < 0 else 'الصاعد'}"
+    wave = channel.agree(channel.read(getattr(ns, "closed", []), getattr(ns, "atr5", 0)), side)
+    if wave:
+        trend = f"{wave}\n{trend}"
     market = {1: " | QQQ/SPY معها", -1: " | QQQ/SPY عكسها", 0: " | QQQ/SPY محايد"}.get(mkt, "")
     return (f"{'🟢' if side == 'CALL' else '🔴'} {side} — {name} | {strength(score)} ({score}/4)\n"
             f"{trend}{market}\n"
@@ -1161,6 +1165,7 @@ class Bot:
         if ns.pivot is not None:
             L.append(f"مقاومة {f(ns.r1)} | دعم {f(ns.s1)}")
         L.append(f"قمة {f(ns.day_high)} | قاع {f(ns.day_low)}")
+        L.append(channel.line(channel.read(ns.closed, ns.atr5)))
         vix = f" | VIX {ns.vix:.2f}" if ns.vix is not None else ""
         L.append(f"باقي من حركة اليوم: {f(ns.remaining)} نقطة{vix}")
         return "\n".join(L)
@@ -1969,6 +1974,11 @@ class Bot:
                 follow.check(self.follows, ns, tg_send, now)
                 if not ns.stale:
                     turn = ask.trend_change(self.flow_memo.setdefault("trend", {}), ns)
+                    if turn:
+                        tg_send(turn)
+                    turn = channel.change(self.flow_memo.setdefault("channel", {}),
+                                          channel.read(ns.closed, ns.atr5),
+                                          ns.closed[-1].t.isoformat())
                     if turn:
                         tg_send(turn)
                     r = self.flow_read(ns)
