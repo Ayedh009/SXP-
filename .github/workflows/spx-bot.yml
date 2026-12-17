@@ -63,6 +63,12 @@ jobs:
           key: liquidity-${{ github.run_id }}
           restore-keys: liquidity-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: range.json
+          key: range-${{ github.run_id }}
+          restore-keys: range-
+
       - name: Run bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -96,6 +102,12 @@ jobs:
         with:
           path: liquidity.json
           key: liquidity-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('range.json') != ''
+        with:
+          path: range.json
+          key: range-${{ github.run_id }}
 
       - name: Save stats (trade and prediction logs)
         if: always()

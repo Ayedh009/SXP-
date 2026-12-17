@@ -55,6 +55,12 @@ jobs:
           key: liquidity-${{ github.run_id }}
           restore-keys: liquidity-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: range.json
+          key: range-${{ github.run_id }}
+          restore-keys: range-
+
       - run: python -u bots/night_bot.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -84,6 +90,12 @@ jobs:
         with:
           path: liquidity.json
           key: liquidity-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('range.json') != ''
+        with:
+          path: range.json
+          key: range-${{ github.run_id }}
 
       # يشغل بوت الليل بدون انتظار مواعيد GitHub
       - name: Start night bot

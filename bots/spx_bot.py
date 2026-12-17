@@ -45,6 +45,7 @@ import channel
 import chart
 import digital
 import liquidity
+import madaa
 import zones
 import hero
 import reports
@@ -2015,6 +2016,11 @@ class Bot:
             except Exception as e:
                 log.exception("متابعة/سيولة")
                 self.alert_error("المتابعة وقراءة السيولة", e)
+            try:       # مدى الربع والساعة
+                madaa.tick(self.api, ns, tg_send)
+            except Exception as e:
+                log.exception("المدى")
+                self.alert_error("المدى", e)
             for h, m, kind in SCHEDULE:
                 due = now.replace(hour=h, minute=m, second=0, microsecond=0)
                 key = (now.date(), h, m)
@@ -2177,6 +2183,14 @@ class Bot:
                             held = dict(self.follows)
                         muhazzem.reply(m, self.api, ns, held, tg_send)
                         continue
+                    if madaa.parse(text):
+                        cmd = madaa.parse(text)
+                        ns = None
+                        if cmd[0] == "show":
+                            with self.lock:
+                                ns = self.snapshot(last_session=True)
+                        tg_send(madaa.answer(self.api, ns, cmd), chat if chat.startswith("-") else None)
+                        continue
                     if liquidity.is_command(text):
                         self.liquidity_reply(text, chat)
                         continue
@@ -2223,7 +2237,7 @@ class Bot:
                                 f"{datetime.now(NY).strftime('%Y-%m-%d %H:%M')}\n"
                                 f"صفقات اليوم: {self.count}", chat)
                     elif text.startswith(("/start", "/help")):
-                        tg_send("الأوامر:\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
+                        tg_send("الأوامر:\nمدى / مدى الساعه / مدى ربع — مدى الشمعة وتقدير إغلاقها (مدى نتائج، مدى وقف، مدى شغل)\nزون — مناطق Call و Put الحالية\n5 / 15 / نص ساعه / ساعه / ساعتين / اربع ساعات / يوم / اسبوع / شهر — تحليل الفريم\nملخص — السوق كامل\nنصيحتك — إذا معك كول أو بوت\nهيرو — أسعار عقود آخر السوق\nالسيولة (وتحتها 3 كول و3 بوت) — تنحفظ لتنبيهات الإغلاق\nيا المحزم — يرد عليك ويسولف معك ويناقشك، وترسل له صورة الشارت\nكول — سيناريو CALL الآن\nبوت — سيناريو PUT الآن\nتحليل — الاتجاهين\nصانع — تجميع أو تصريف\nمتابعة كول 7120 — متابعة عقدك\nدخلت كول 7110 — يسألك السعر ويتابع\nمتابعة — حالة العقد\nطلعت — إيقاف المتابعة\nريبورت أو /report — تقرير فوري\n/stats — إحصائيات النتائج\n"
                                 "/status — حالة البوت", chat)
             except Exception as e:
                 log.exception("خطأ في استقبال الأوامر")

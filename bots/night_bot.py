@@ -22,6 +22,7 @@ import night_trades
 import flow
 import follow
 import liquidity
+import madaa
 import muhazzem
 import reports
 import sessions
@@ -227,6 +228,11 @@ def handle(state, message):
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
         return
+    if madaa.parse(text):
+        cmd = madaa.parse(text)
+        ns = snapshot() if cmd[0] == "show" else None
+        s.tg_send(madaa.answer(api, ns, cmd), chat if chat.startswith("-") else None)
+        return
     if liquidity.is_command(text):
         ns = snapshot()
         s.tg_send(liquidity.handle(text, ns.price, now) if ns
@@ -312,6 +318,10 @@ def main():
                     except Exception as e:
                         print("night trades:", type(e).__name__, e)
                         traceback.print_exc()
+                    try:
+                        madaa.tick(api, ns, s.tg_send)
+                    except Exception as e:
+                        print("range:", type(e).__name__, e)
                     if not ns.stale:
                         turn = ask.trend_change(state.setdefault("trend", {}), ns)
                         if turn:
