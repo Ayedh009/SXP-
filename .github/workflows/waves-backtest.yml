@@ -1,0 +1,30 @@
+name: Waves Backtest
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - backtests/waves_backtest.py
+      - bots/waves.py
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python backtests/waves_backtest.py
+      - name: Save result
+        run: |
+          git config user.name "spx-bot"
+          git config user.email "spx-bot@users.noreply.github.com"
+          git add stats/waves_backtest.md stats/waves_backtest_trades.csv
+          git commit -m "waves backtest result" || exit 0
+          git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"

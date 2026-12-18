@@ -25,6 +25,7 @@ import follow
 import liquidity
 import madaa
 import muhazzem
+import waves
 import reports
 import sessions
 import zones
@@ -241,6 +242,11 @@ def handle(state, message):
         ns = snapshot() if cmd[0] == "show" else None
         s.tg_send(madaa.answer(api, ns, cmd), chat if chat.startswith("-") else None)
         return
+    if waves.parse(text):
+        cmd = waves.parse(text)
+        ns = snapshot() if cmd == "show" else None
+        s.tg_send(waves.answer(api, ns, cmd), chat if chat.startswith("-") else None)
+        return
     if liquidity.is_command(text):
         ns = snapshot()
         s.tg_send(liquidity.handle(text, ns.price, now) if ns
@@ -330,6 +336,10 @@ def main():
                         madaa.tick(api, ns, s.tg_send)
                     except Exception as e:
                         print("range:", type(e).__name__, e)
+                    try:                # موجات إليوت: تجربة بدون إشارات
+                        waves.tick(api, ns)
+                    except Exception as e:
+                        print("waves:", type(e).__name__, e)
                     if not ns.stale:
                         try:        # ربع وساعة و4 ساعات
                             large = channel.change(state.setdefault("channelbig", {}),
