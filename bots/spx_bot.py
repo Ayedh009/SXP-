@@ -2027,8 +2027,8 @@ class Bot:
             except Exception as e:
                 log.exception("المدى")
                 self.alert_error("المدى", e)
-            try:       # موجات إليوت: تجربة تسجل بالخلفية بدون إرسال إشارات
-                waves.tick(self.api, ns)
+            try:       # موجات إليوت: تسجيل + تنبيهات
+                waves.tick(self.api, ns, tg_send)
             except Exception as e:
                 log.exception("الموجات")
                 self.alert_error("الموجات", e)

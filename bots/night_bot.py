@@ -336,8 +336,8 @@ def main():
                         madaa.tick(api, ns, s.tg_send)
                     except Exception as e:
                         print("range:", type(e).__name__, e)
-                    try:                # موجات إليوت: تجربة بدون إشارات
-                        waves.tick(api, ns)
+                    try:                # موجات إليوت: تسجيل + تنبيهات
+                        waves.tick(api, ns, s.tg_send)
                     except Exception as e:
                         print("waves:", type(e).__name__, e)
                     if not ns.stale:

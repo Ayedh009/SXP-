@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""موجات إليوت (1-2-3-4-5 و ABC) بقواعد صارمة. وضع تجربة: يسجل نتائجه بدون أي رسالة إشارة.
+"""موجات إليوت (1-2-3-4-5 و ABC) بقواعد صارمة. يسجل نتائجه ويرسل تنبيهات (جاهز، دخول، نتيجة) لكل المحادثات بما فيها القروب.
+إيقاف التنبيهات: WAVES_ALERTS=0 . إيقاف رسائل «جاهز» فقط: WAVES_ARMED=0
 
 القمم والقيعان: زجزاج يثبّت القمة أو القاع بعد ما السعر ينعكس 2×ATR، ولا ينظر للمستقبل.
 ثلاثة إعدادات، كل واحدة تنتظر إغلاق شمعة خلف مستوى:
@@ -18,6 +19,7 @@
 الأوامر: موجات — موجات نتائج
 """
 import csv
+import json
 import os
 import threading
 import time
@@ -370,8 +372,94 @@ def which(ns):
     return "ES" if getattr(ns, "night", None) else "SPX"
 
 
-def tick(api, ns):
-    """ينادى كل دورة. يسجل الصفقات اللي انتهت، ويحدّث تقرير الشهر. ما يرسل شي."""
+def _alerts_path():
+    return _path("waves_alerts.json")
+
+
+def _load_alerts():
+    try:
+        with open(_alerts_path(), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        d = {}
+    for k, v in (("entry", {}), ("silent", []), ("armed", []), ("exit", [])):
+        d.setdefault(k, v)
+    return d
+
+
+def _save_alerts(d):
+    d["silent"], d["armed"], d["exit"] = d["silent"][-400:], d["armed"][-400:], d["exit"][-400:]
+    if len(d["entry"]) > 400:
+        d["entry"] = dict(list(d["entry"].items())[-400:])
+    os.makedirs(STATS_DIR, exist_ok=True)
+    with open(_alerts_path(), "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False)
+
+
+def _key(symbol, tr):
+    return f"{symbol}|{tr['frame']}|{tr['kind']}|{tr['t'].isoformat()}"
+
+
+def _side(t):
+    return "🟢 كول CALL" if t > 0 else "🔴 بوت PUT"
+
+
+def _msg_armed(symbol, a):
+    way = "فوق" if a["side"] > 0 else "تحت"
+    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+            f"👀 نموذج {KINDS[a['kind']]} جاهز على {LABEL_FRAME[a['frame']]}\n"
+            f"ينتظر إغلاق شمعة {way} {a['level']:,.1f}\n"
+            f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}")
+
+
+def _msg_entry(symbol, tr):
+    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+            f"{_side(tr['side'])} — {KINDS[tr['kind']]} — {LABEL_FRAME[tr['frame']]}\n"
+            f"الدخول {tr['entry']:,.1f} | الوقف {tr['stop']:,.1f} | الهدف {tr['target']:,.1f}\n"
+            f"عائد/مخاطرة {tr['rr']:.1f} | جودة {tr['quality']}")
+
+
+def _msg_exit(symbol, row):
+    won = float(row["R"]) > 0
+    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+            f"{'✅ ربحت' if won else '❌ خسرت'} {row['side']} {KINDS[row['kind']]}: "
+            f"{row['reason']} عند {float(row['exit']):,.1f}\n"
+            f"{float(row['pts']):+.1f} نقطة ({float(row['R']):+.2f}R) بعد {row['bars']} شمعة")
+
+
+def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
+    """ينبّه: نموذج جاهز، ثم الدخول، ثم النتيجة. كل تنبيه مرة واحدة فقط، ورسائل قديمة ما تنرسل."""
+    if send is None or os.getenv("WAVES_ALERTS", "1") == "0":
+        return
+    st = _load_alerts()
+    first = not os.path.exists(_alerts_path())
+    if os.getenv("WAVES_ARMED", "1") != "0":
+        for a in armed:
+            k = f"{symbol}|{a['frame']}|{a['kind']}|{a['side']}|{a['level']:.1f}"
+            if k in st["armed"]:
+                continue
+            st["armed"].append(k)
+            send(_msg_armed(symbol, a))
+    for tr in trades:
+        k = _key(symbol, tr)
+        if k in st["entry"] or k in st["silent"]:
+            continue
+        fresh_enough = (ns.now - tr["t"]).total_seconds() <= tr["frame"] * 60 * 2 + 600
+        if tr["t"] < start or first or not fresh_enough:
+            st["silent"].append(k)          # قديمة أو قبل التشغيل: نسجلها بدون إرسال
+            continue
+        st["entry"][k] = send(_msg_entry(symbol, tr)) or 0
+    for row in fresh:
+        if row["key"] in st["exit"]:
+            continue
+        st["exit"].append(row["key"])
+        if row["key"] in st["entry"]:       # ما نرسل نتيجة لدخول ما أرسلناه
+            send(_msg_exit(symbol, row), reply_to=st["entry"][row["key"]] or None)
+    _save_alerts(st)
+
+
+def tick(api, ns, send=None):
+    """ينادى كل دورة. يسجل الصفقات اللي انتهت، ويحدّث تقرير الشهر، ويرسل التنبيهات عبر send(text, chat=None, reply_to=None)."""
     if not ns or ns.stale or time.time() - _LAST["t"] < INTERVAL:
         return
     _LAST["t"] = time.time()
@@ -380,7 +468,7 @@ def tick(api, ns):
     with LOCK:
         start = _start(symbol, ns.now)
         known = {r["key"] for r in _read(symbol)}
-        trades, _ = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
+        trades, armed = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
         fresh = []
         for tr in trades:
             if tr["R"] is None or tr["t"] < start:
@@ -391,6 +479,7 @@ def tick(api, ns):
         if fresh:
             _append(symbol, fresh)
             write_monthly()
+        _send_alerts(send, symbol, ns, trades, armed, fresh, start)
 
 
 def _all_rows():
