@@ -246,6 +246,8 @@ def handle(state, message):
         cmd = waves.parse(text)
         ns = snapshot() if cmd == "show" else None
         s.tg_send(waves.answer(api, ns, cmd), chat if chat.startswith("-") else None)
+        if cmd == "show":
+            waves.send_charts(api, ns, chat if chat.startswith("-") else None)
         return
     if liquidity.is_command(text):
         ns = snapshot()
