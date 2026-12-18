@@ -2220,8 +2220,10 @@ class Bot:
                             with self.lock:
                                 ns = self.snapshot(last_session=True)
                         tg_send(waves.answer(self.api, ns, cmd), chat if chat.startswith("-") else None)
+                        if cmd == "week":
+                            waves.send_week(self.api, chat if chat.startswith("-") else None, tg_send)
                         if cmd == "show":
-                            waves.send_charts(self.api, ns, chat if chat.startswith("-") else None)
+                            waves.send_charts(self.api, ns, chat if chat.startswith("-") else None, tg_send)
                         continue
                     if liquidity.is_command(text):
                         self.liquidity_reply(text, chat)

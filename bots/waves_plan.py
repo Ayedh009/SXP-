@@ -1,0 +1,663 @@
+# -*- coding: utf-8 -*-
+"""إسقاط الموجات بحسابات موثّقة: لكل نقطة متوقعة سعر رئيسي ونطاق ووقت/يوم والسبب والمصدر،
+ومعها مستويات حقيقية من السوق (أمس، الأسبوع الماضي، الشهر الماضي). وخطة أسبوعية تُقارن بالفعلي نهاية الأسبوع.
+
+النسب كلها إرشادات (مو قواعد) من المصادر في SOURCES. القواعد الصارمة (لا يُلغى النموذج إلا بكسرها) في waves.py.
+الدقة الفعلية تُقاس تاريخياً بـ backtests/waves_projection_backtest.py وتظهر في الرسائل (stats/waves_projection_backtest.json).
+"""
+import csv
+import json
+import os
+import time
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+NY = ZoneInfo("America/New_York")
+STATS_DIR = os.getenv("STATS_DIR", "stats")
+
+SOURCES = {
+    1: "Frost & Prechter, Elliott Wave Principle (إرشادات النسب والزمن)",
+    2: "eSignal manual ch.10 Wave Ratios and Measurements: esignal.com/publicdocs/eSignal_Manual_ch10.pdf",
+    3: "MetaTrader 5 Help, Elliott Wave Theory: metatrader5.com/en/terminal/help/objects/elliott/elliott_theory",
+    4: "BabyPips, The 3 cardinal rules and some guidelines: babypips.com/learn/forex/the-3-cardinal-rules-and-some-guidelines",
+    5: "LuxAlgo Library, Fib Wave Relationships: luxalgo.com/library/concept/fib-wave-relationships",
+    6: "TradingView, A Comprehensive Guide to Elliott Wave Rules and Guidelines (الزمن): tradingview.com/chart/BTCUSD/xepjxoEQ",
+}
+TIME_BASIS = {
+    ("main", "3"): "الزمن = 1.618× زمن الموجة 1 (من 1 إلى 2.618) [1,6]",
+    ("main", "4"): "الزمن = 1-2.7× زمن الموجة 2 [6]",
+    ("main", "5"): "الزمن ≈ زمن الموجة 1 (0.618-1.618) [1,6]",
+    ("main", "C"): "الزمن = زمن A (0.618-1.618) [1]",
+    ("abc", "A"): "الزمن بالمساواة مع زمن الموجة 5 (تقدير) [1]",
+    ("abc", "B"): "الزمن بالمساواة مع زمن A (تقدير) [1]",
+    ("abc", "C"): "الزمن بالمساواة مع زمن A (تقدير) [1]",
+}
+AR_DAY = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15), date(2027, 3, 26),
+            date(2027, 5, 31), date(2027, 6, 18), date(2027, 7, 5), date(2027, 9, 6), date(2027, 11, 25),
+            date(2027, 12, 24)}
+FR_FRAME = {5: "5د", 15: "ربع ساعة", 60: "ساعة", "D": "يومي"}
+EN_FRAME = {5: "5m", 15: "15m", 60: "1H", "D": "Daily"}
+
+
+# ───────────────────────── التقويم ─────────────────────────
+def _trading(d):
+    return d.weekday() < 5 and d not in HOLIDAYS
+
+
+def _next_day(d):
+    d += timedelta(days=1)
+    while not _trading(d):
+        d += timedelta(days=1)
+    return d
+
+
+def _open(d):
+    return datetime(d.year, d.month, d.day, 9, 30, tzinfo=NY)
+
+
+def future_time(last_t, k, frame, symbol):
+    """وقت بداية الشمعة رقم k بعد آخر شمعة. يتجاوز العطل والويكند وإغلاق السوق."""
+    naive = last_t.tzinfo is None
+    t = last_t.replace(tzinfo=NY) if naive else last_t
+    for _ in range(max(k, 0)):
+        if frame == "D":
+            t = _open(_next_day(t.date()))
+        elif symbol == "ES":
+            t2 = t + timedelta(minutes=frame)
+            if t2.hour == 17:
+                t2 = t2.replace(hour=18, minute=0)
+            if t2.weekday() == 4 and t2.hour >= 17 or t2.weekday() == 5 or (t2.weekday() == 6 and t2.hour < 18):
+                t2 = (t2 + timedelta(days=(6 - t2.weekday()) % 7)).replace(hour=18, minute=0)
+            t = t2
+        else:
+            t2 = t + timedelta(minutes=frame)
+            end = datetime(t.year, t.month, t.day, 16, 0, tzinfo=NY)
+            t = t2 if t2 < end else _open(_next_day(t.date()))
+    return t.replace(tzinfo=None) if naive else t
+
+
+def bar_time(series, idx, frame, symbol):
+    """وقت الشمعة رقم idx، موجودة أو مستقبلية. ثاني قيمة: True إذا الوقت مضى."""
+    n = len(series)
+    if idx <= n - 1:
+        return series[max(idx, 0)].t, True
+    return future_time(series[-1].t, idx - (n - 1), frame, symbol), False
+
+
+EN_DAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+EN_LEVEL = {"أعلى أمس": "prev-day high", "أدنى أمس": "prev-day low", "إغلاق أمس": "prev-day close",
+            "أعلى الأسبوع الماضي": "prev-week high", "أدنى الأسبوع الماضي": "prev-week low",
+            "أعلى الشهر الماضي": "prev-month high", "أدنى الشهر الماضي": "prev-month low"}
+
+
+def fmt_time(t, frame, en=False):
+    t = t.replace(tzinfo=NY) if t.tzinfo is None else t.astimezone(NY)
+    d = f"{(EN_DAY if en else AR_DAY)[t.weekday()]} {t.month}/{t.day}"
+    return d if frame == "D" else f"{d} {t.strftime('%H:%M')}"
+
+
+# ───────────────────────── مستويات حقيقية ─────────────────────────
+def real_levels(series):
+    """أعلى وأدنى وإغلاق أمس، والأسبوع الماضي، والشهر الماضي من نفس الشموع."""
+    if not series:
+        return []
+    days = {}
+    for c in series:
+        d = c.t.date()
+        a = days.setdefault(d, [c.h, c.l, c.c])
+        a[0], a[1], a[2] = max(a[0], c.h), min(a[1], c.l), c.c
+    ds = sorted(days)
+    out = []
+    if len(ds) >= 2:
+        h, l, cl = days[ds[-2]]
+        out += [("أعلى أمس", h), ("أدنى أمس", l), ("إغلاق أمس", cl)]
+
+    def group(keyf, hn, ln):
+        g = {}
+        for d in ds:
+            a = g.setdefault(keyf(d), [days[d][0], days[d][1]])
+            a[0], a[1] = max(a[0], days[d][0]), min(a[1], days[d][1])
+        ks = sorted(g)
+        if len(ks) >= 2:
+            return [(hn, g[ks[-2]][0]), (ln, g[ks[-2]][1])]
+        return []
+
+    out += group(lambda d: d.isocalendar()[:2], "أعلى الأسبوع الماضي", "أدنى الأسبوع الماضي")
+    out += group(lambda d: (d.year, d.month), "أعلى الشهر الماضي", "أدنى الشهر الماضي")
+    return out
+
+
+def near_levels(levels, lo, hi, tol):
+    return [(n, p) for n, p in levels if lo - tol <= p <= hi + tol]
+
+
+# ───────────────────────── الإسقاط ─────────────────────────
+def _pt(name, x, lo, hi, basis, src, i0, dur, dlo, dhi, group="main"):
+    """نقطة متوقعة. x/lo/hi بالإشارة الموحدة (الصعود موجب). الوقت بعدد الشموع من i0."""
+    return dict(name=name, x=x, lo=min(lo, hi), hi=max(lo, hi), basis=basis, src=src, group=group,
+                i=i0 + max(1, round(dur)), ilo=i0 + max(1, round(dlo)), ihi=i0 + max(1, round(dhi)))
+
+
+def _abc(x0, x4, x5, i5, d5):
+    """تصحيح بعد الدفعة: A قرب نطاق الموجة 4 وبعمق 38-62% من الدفعة، B نصف A، C يساوي A."""
+    whole = x5 - x0
+    a = x4
+    out = [_pt("A", a, x5 - 0.618 * whole, x5 - 0.382 * whole, "نهاية الموجة 4 / تراجع 38-62% من الدفعة", "1",
+               i5, d5, 0.618 * d5, 1.618 * d5, "abc")]
+    la = x5 - a
+    b = a + 0.5 * la
+    out.append(_pt("B", b, a + 0.382 * la, a + 0.786 * la, "50% من A (38-79%)", "3", out[0]["i"],
+                   max(d5, 1), 0.5 * d5, 1.618 * d5, "abc"))
+    c = b - la
+    out.append(_pt("C", c, b - 1.618 * la, b - 0.618 * la, "تساوي A (0.618-1.618 من A)", "1,3", out[1]["i"],
+                   max(d5, 1), 0.618 * d5, 1.618 * d5, "abc"))
+    return out
+
+
+def project(item):
+    """يرجع (المعلومة المعروفة، النقاط المتوقعة). الأسعار الحقيقية (مو الموحدة)."""
+    kind, piv = item["kind"], item["piv"]
+    s = -item["side"] if kind == "C" else item["side"]
+    x = [s * q.p for q in piv]
+    ii = [q.i for q in piv]
+    names = {"W3": "012", "W5": "01234", "C": ["0", "1", "2", "3", "4", "5", "A", "B"]}[kind]
+    known = [(q.i, q.p, str(n)) for q, n in zip(piv, names)]
+    pts = []
+    if kind == "W3":
+        w1, d1, d2 = x[1] - x[0], max(ii[1] - ii[0], 1), max(ii[2] - ii[1], 1)
+        p3 = x[2] + 1.618 * w1
+        pts.append(_pt("3", p3, x[2] + 1.618 * w1, x[2] + 2.618 * w1, "1.618 من الموجة 1 (حتى 2.618)", "1,2,3",
+                       ii[2], 1.618 * d1, d1, 2.618 * d1))
+        w3 = p3 - x[2]
+        p4 = max(p3 - 0.382 * w3, x[1])
+        pts.append(_pt("4", p4, max(p3 - 0.5 * w3, x[1]), p3 - 0.236 * w3,
+                       "تراجع 38.2% من الموجة 3 (23.6-50%) ولا تدخل منطقة الموجة 1", "1,3,4",
+                       pts[0]["i"], 1.0 * d2, 1.0 * d2, 2.7 * d2))
+        p5 = p4 + 0.618 * (p3 - x[0])
+        pts.append(_pt("5", p5, p4 + 0.382 * (p3 - x[0]), p4 + max(0.618 * (p3 - x[0]), w1),
+                       "61.8% من (بداية 1 إلى نهاية 3)، أو تساوي الموجة 1", "1,2,5",
+                       pts[1]["i"], d1, 0.618 * d1, 1.618 * d1))
+        pts += _abc(x[0], p4, p5, pts[2]["i"], max(pts[2]["i"] - pts[1]["i"], 1))
+    elif kind == "W5":
+        w1, d1 = x[1] - x[0], max(ii[1] - ii[0], 1)
+        p5 = x[4] + 0.618 * (x[3] - x[0])
+        pts.append(_pt("5", p5, x[4] + 0.382 * (x[3] - x[0]), x[4] + max(0.618 * (x[3] - x[0]), w1),
+                       "61.8% من (بداية 1 إلى نهاية 3)، أو تساوي الموجة 1", "1,2,5",
+                       ii[4], d1, 0.618 * d1, 1.618 * d1))
+        pts += _abc(x[0], x[4], p5, pts[0]["i"], max(pts[0]["i"] - ii[4], 1))
+    else:
+        a = x[5] - x[6]
+        dA = max(ii[6] - ii[5], 1)
+        c = x[7] - 1.618 * a
+        pts.append(_pt("C", c, x[7] - 1.618 * a, x[7] - 1.0 * a, "1.618 من A (1.0-1.618) من نهاية B", "3,5",
+                       ii[7], dA, 0.618 * dA, 1.618 * dA))
+    for p in pts:
+        p["price"] = s * p["x"]
+        p["plo"], p["phi"] = min(s * p["lo"], s * p["hi"]), max(s * p["lo"], s * p["hi"])
+    return known, pts
+
+
+def enrich(item, symbol, now=None):
+    """يضيف لكل نقطة: الأوقات الحقيقية والمستويات القريبة. item فيه series و frame."""
+    series, frame = item["series"], item["frame"]
+    known, pts = project(item)
+    levels = real_levels(series)
+    atr = sum(c.h - c.l for c in series[-14:]) / max(len(series[-14:]), 1)
+    for p in pts:
+        p["t"], p["past"] = bar_time(series, p["i"], frame, symbol)
+        p["t_lo"], _ = bar_time(series, p["ilo"], frame, symbol)
+        p["t_hi"], _ = bar_time(series, p["ihi"], frame, symbol)
+        p["levels"] = near_levels(levels, p["plo"], p["phi"], 0.25 * atr)
+    return known, pts
+
+
+# ───────────────────────── النصوص ─────────────────────────
+def _calib(item):
+    try:
+        with open(os.path.join(STATS_DIR, "waves_projection_backtest.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    row = data.get(f"{item['kind']}|{item['frame']}")
+    if not row or row.get("n", 0) < 20:
+        return ""
+    return (f"\n📊 تاريخياً ({row['n']} حالة على {FR_FRAME.get(item['frame'], item['frame'])}): "
+            f"وصل السعر لنطاق النقطة التالية {row['band']:.0f}% والوقت داخل النطاق {row['time']:.0f}%")
+
+
+def lines(item, symbol):
+    """التفاصيل: كل نقطة بسعرها ونطاقها ووقتها وسببها ومستويات السوق القريبة."""
+    known, pts = enrich(item, symbol)
+    frame = item["frame"]
+    out = []
+    for p in pts:
+        when = "الوقت مضى" if p["past"] else fmt_time(p["t"], frame)
+        span = "" if p["past"] else f" (من {fmt_time(p['t_lo'], frame)} إلى {fmt_time(p['t_hi'], frame)})"
+        lv = " | عند " + "، ".join(f"{n} {v:,.1f}" for n, v in p["levels"]) if p["levels"] else ""
+        tag = "تصحيح " if p["group"] == "abc" else ""
+        out.append(f"• {tag}{p['name']}: {p['price']:,.1f} (نطاق {p['plo']:,.1f}–{p['phi']:,.1f}) — {when}{span}\n"
+                   f"  السعر: {p['basis']} [{p['src']}]\n  {TIME_BASIS.get((p['group'], p['name']), '')}{lv}")
+    return out, known, pts
+
+
+def details(item, symbol):
+    L, _, _ = lines(item, symbol)
+    base = "الإبطال: إغلاق " + ("تحت" if item["side"] > 0 else "فوق") + f" {item['stop']:,.1f}"
+    return ("📐 تفاصيل الحساب (تقديرات من نسب فيبوناتشي، مو أكيدة):\n" + "\n".join(L) + "\n" + base +
+            _calib(item) + "\nالمصادر: [1] Frost & Prechter  [2] eSignal manual ch.10  [3] MetaTrader5 Elliott  "
+                           "[4] BabyPips  [5] LuxAlgo  [6] TradingView guide. الأوقات بتوقيت نيويورك.")
+
+
+# ───────────────────────── الرسم ─────────────────────────
+def draw(item, symbol, title_extra="", overlay=None):
+    import io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
+    bars, frame = item["series"], item["frame"]
+    known, pts = enrich(item, symbol)
+    n = len(bars)
+    lo = max(0, known[0][0] - 12)
+    right = max([n - 1] + [p["ihi"] for p in pts]) - lo + 3
+    fig, ax = plt.subplots(figsize=(10.5, 6))
+    ax.axhspan(min(item["level"], item["target"]), max(item["level"], item["target"]), color="#0a8f55", alpha=0.05)
+    ax.axhspan(min(item["level"], item["stop"]), max(item["level"], item["stop"]), color="#c62828", alpha=0.05)
+    for i in range(lo, n):
+        c = bars[i]
+        col = "#0a8f55" if c.c >= c.o else "#c62828"
+        ax.vlines(i - lo, c.l, c.h, color=col, lw=1.0, zorder=2)
+        ax.add_patch(Rectangle((i - lo - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6),
+                               facecolor=col, edgecolor=col, lw=0.6, zorder=3))
+    ax.plot([i - lo for i, _, _ in known], [p for _, p, _ in known], color="#1565c0", lw=2.2, marker="o", ms=6, zorder=6)
+    prev = None
+    for i, p, name in known:
+        ax.annotate(name, (i - lo, p), xytext=(0, 10 if prev is None or p >= prev else -17),
+                    textcoords="offset points", ha="center", fontsize=12, fontweight="bold", color="#1565c0", zorder=7)
+        prev = p
+    cur = (known[-1][0] - lo, known[-1][1])
+    for group, col in (("main", "#6a1b9a"), ("abc", "#8d8d8d")):
+        gp = [p for p in pts if p["group"] == group]
+        if not gp:
+            continue
+        ax.plot([cur[0]] + [p["i"] - lo for p in gp], [cur[1]] + [p["price"] for p in gp], color=col, lw=1.8,
+                ls="--", marker="o", ms=6, mfc="white", zorder=5)
+        pv = cur[1]
+        for p in gp:
+            ax.add_patch(Rectangle((p["ilo"] - lo, p["plo"]), max(p["ihi"] - p["ilo"], 0.6), p["phi"] - p["plo"],
+                                   facecolor=col, alpha=0.13, edgecolor=col, lw=0.6, zorder=1))
+            when = "" if p["past"] else "\n" + fmt_time(p["t"], frame, True)
+            ax.annotate(f"{p['name']}?  {p['price']:,.0f}{when}", (p["i"] - lo, p["price"]),
+                        xytext=(0, 10 if p["price"] >= pv else -30), textcoords="offset points", ha="center",
+                        fontsize=8.5, fontweight="bold", color=col)
+            pv = p["price"]
+        cur = (gp[-1]["i"] - lo, gp[-1]["price"])
+    for val, col, name in ((item["level"], "#e6a100", "break"), (item["stop"], "#c62828", "stop"),
+                           (item["target"], "#0a8f55", "target")):
+        ax.axhline(val, color=col, lw=1, ls=":", zorder=1)
+        ax.text(-0.8, val, f"{name} {val:,.1f} ", color=col, fontsize=8.5, va="center", ha="right",
+                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=col, lw=0.6), clip_on=False)
+    shown = None
+    for name, v in sorted({nm: pv for p in pts for nm, pv in p["levels"]}.items(), key=lambda kv: kv[1]):
+        ax.axhline(v, color="#555555", lw=0.6, ls="-.", alpha=0.6, zorder=1)
+        if shown is None or abs(v - shown) > 0.004 * v:      # ما نكتب أسماء فوق بعض
+            ax.text(right, v, f" {EN_LEVEL.get(name, name)}", fontsize=7, color="#555555", va="center", ha="right")
+            shown = v
+    if "entry" in item and "t" in item:
+        for i in range(lo, n):
+            if bars[i].t == item["t"]:
+                ax.scatter([i - lo], [item["entry"]], marker="^" if item["side"] > 0 else "v", s=130, color="k", zorder=8)
+                break
+    if overlay:
+        overlay(ax, lo, n)
+    ticks, labels, last_day = [], [], None
+    step = max(1, (n - lo) // 7)
+    for t in range(0, n - lo, step):
+        b = bars[lo + t].t
+        ticks.append(t)
+        labels.append(b.strftime("%m/%d") if frame == "D" else
+                      (b.strftime("%m/%d\n%H:%M") if b.date() != last_day else b.strftime("%H:%M")))
+        last_day = b.date()
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(labels, fontsize=8)
+    ax.axvline(n - 1 - lo + 0.5, color="#999999", lw=0.8)
+    ax.set_xlim(-1, right)
+    y0, y1 = ax.get_ylim()
+    ax.set_ylim(y0 - 0.04 * (y1 - y0), y1 + 0.10 * (y1 - y0))
+    ax.set_title(f"{symbol} {EN_FRAME[frame]} - Elliott {item['kind']}   solid = done, dashed = projected, "
+                 f"boxes = price/time range {title_extra}", fontsize=9.5)
+    ax.grid(alpha=0.18)
+    ax.yaxis.tick_right()
+    fig.subplots_adjust(left=0.16)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# ═════════════════════════ الخطة الأسبوعية ═════════════════════════
+WEEKLY_FIELDS = ["week", "kind", "side", "ref_price", "expected_end", "actual_close", "exp_move", "act_move",
+                 "direction_ok", "tube_ok", "invalidated", "verdict", "points_reached"]
+_LASTW = {"t": 0.0}
+DAILY_SYMBOL = "%5EGSPC"
+
+
+def monday_of(now):
+    """الويكند (وجمعة بعد الإغلاق) تتبع للأسبوع الجاي."""
+    d = now.date()
+    this_monday = d - timedelta(days=d.weekday())
+    if d.weekday() >= 5 or (d.weekday() == 4 and now.hour >= 16):
+        return this_monday + timedelta(days=7)
+    return this_monday
+
+
+def _p(name):
+    return os.path.join(STATS_DIR, name)
+
+
+def _load():
+    try:
+        with open(_p("waves_weekly.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault("plans", {})
+    return d
+
+
+def _save(d):
+    os.makedirs(STATS_DIR, exist_ok=True)
+    keep = sorted(d["plans"])[-12:]
+    d["plans"] = {k: d["plans"][k] for k in keep}
+    with open(_p("waves_weekly.json"), "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False)
+
+
+def item_from_bars(bars):
+    """أوضح عد موجي على شموع يومية مكتملة، أو None."""
+    import waves
+    if len(bars) < 80:
+        return None
+    atr = waves.atr_series(bars)
+    piv = waves.zigzag(bars, atr)
+    best = None
+    order = {"C": 3, "W5": 2, "W3": 1}
+    for cand in waves.candidates(piv[max(len(piv) - 8, 0):]):
+        if cand["last"] is not piv[-1] or waves.broken(bars[cand["last"].i + 1:], cand["side"], cand["base"]):
+            continue
+        key = (cand["q"], order[cand["kind"]])
+        if best is None or key > best[0]:
+            best = (key, cand)
+    if not best:
+        return None
+    cand = best[1]
+    return dict(cand, series=bars, frame="D", stop=cand["base"] - cand["side"] * 0.25 * atr[-1])
+
+
+def daily_item(api, now):
+    """أوضح عد موجي على اليومي من Yahoo. يرجع (العنصر، السعر المرجعي)."""
+    cs = api._fetch(DAILY_SYMBOL, "1d", "2y")
+    bars = [SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c) for c in cs]
+    if bars and bars[-1].t.date() == now.date() and now.weekday() < 5 and now.hour < 16:
+        bars = bars[:-1]                      # شمعة اليوم ما أغلقت
+    if not bars:
+        return None, None
+    return item_from_bars(bars), bars[-1].c
+
+
+def _interp(anchors, x):
+    """anchors: [(x, v)] مرتبة. استيفاء خطي، وبعد آخر نقطة نثبت القيمة."""
+    if x <= anchors[0][0]:
+        return anchors[0][1]
+    for (x0, v0), (x1, v1) in zip(anchors, anchors[1:]):
+        if x <= x1:
+            return v0 + (v1 - v0) * (x - x0) / max(x1 - x0, 1e-9)
+    return anchors[-1][1]
+
+
+def plan_from_item(item, ref, monday, E, now_iso=""):
+    """خطة أسبوع من عنصر موجي. E = عدد أيام التداول من آخر إغلاق لنهاية الأسبوع."""
+    known, pts = enrich(item, "SPX")
+    n = len(item["series"])
+    main = [p for p in pts if p["group"] == "main"]
+    anc, alo, ahi = [(0, ref)], [(0, ref)], [(0, ref)]
+    for p in main:
+        o = p["i"] - (n - 1)
+        if o > 0:
+            anc.append((o, p["price"]))
+            alo.append((o, p["plo"]))
+            ahi.append((o, p["phi"]))
+    if len(anc) == 1:                       # النقطة التالية وقتها مضى: نمشي لها خلال الأسبوع
+        anc.append((E, main[0]["price"]))
+        alo.append((E, main[0]["plo"]))
+        ahi.append((E, main[0]["phi"]))
+    lo_e, hi_e = _interp(alo, E), _interp(ahi, E)
+    return dict(week=monday.isoformat(), created=now_iso, status="ok", kind=item["kind"], side=item["side"],
+                ref_price=ref, E=E, ref_t=item["series"][-1].t.isoformat(), stop=item["stop"],
+                anchors=anc, end_price=_interp(anc, E), end_lo=min(lo_e, hi_e), end_hi=max(lo_e, hi_e),
+                points=[dict(name=p["name"], group=p["group"], price=p["price"], plo=p["plo"], phi=p["phi"],
+                             t=p["t"].isoformat(), t_lo=p["t_lo"].isoformat(), t_hi=p["t_hi"].isoformat())
+                        for p in pts], resolved=False)
+
+
+def build_plan(api, now):
+    item, ref = daily_item(api, now)
+    monday = monday_of(now)
+    if not item:
+        return dict(week=monday.isoformat(), created=now.isoformat(), status="none"), None
+    E, t = 0, item["series"][-1].t
+    while t.date() < monday + timedelta(days=4):
+        t = future_time(t, 1, "D", "SPX")
+        E += 1
+    return plan_from_item(item, ref, monday, max(E, 1), now.isoformat()), item
+
+
+def plan_text(plan):
+    d = "صعود" if plan["end_price"] >= plan["ref_price"] else "هبوط"
+    pct = (plan["end_price"] / plan["ref_price"] - 1) * 100
+    first = next((p for p in plan["points"] if p["group"] == "main"), None)
+    nxt = ""
+    if first:
+        t = datetime.fromisoformat(first["t"])
+        nxt = f"\nالنقطة الجاية: {first['name']} عند {first['price']:,.1f} (نطاق {first['plo']:,.1f}–{first['phi']:,.1f}) " \
+              f"تقريباً {fmt_time(t, 'D')}"
+    return (f"🗓️ خطة الأسبوع (موجات إليوت على اليومي) — SPX\n"
+            f"الإغلاق المرجعي {plan['ref_price']:,.1f}\n"
+            f"المتوقع نهاية الأسبوع: {d} نحو {plan['end_price']:,.1f} ({pct:+.1f}%) | نطاق {plan['end_lo']:,.1f}–{plan['end_hi']:,.1f}"
+            f"{nxt}\nالإبطال: إغلاق يومي {'تحت' if plan['side'] > 0 else 'فوق'} {plan['stop']:,.1f}\n"
+            f"⚠️ مسار تقديري من نسب فيبوناتشي، ونهاية الأسبوع تنقارن بالفعلي تلقائياً.")
+
+
+def _week_path(plan):
+    """المسار المتوقع داخل الأسبوع فقط: النقاط قبل نهاية الأسبوع ثم نقطة النهاية المستوفاة."""
+    anc = [tuple(a) for a in plan["anchors"]]
+    out = [a for a in anc if a[0] < plan["E"]]
+    out.append((plan["E"], _interp(anc, plan["E"])))
+    return out
+
+
+def _overlay_plan(plan):
+    def f(ax, lo, n):
+        x0 = n - 1 - lo
+        path = _week_path(plan)
+        ax.plot([x0 + a for a, _ in path], [v for _, v in path], color="#ef6c00", lw=3, alpha=0.9, zorder=9)
+        ax.axvspan(x0, x0 + plan["E"], color="#ef6c00", alpha=0.07)
+        ax.errorbar([x0 + plan["E"]], [plan["end_price"]], yerr=[[plan["end_price"] - plan["end_lo"]],
+                                                                  [plan["end_hi"] - plan["end_price"]]],
+                    color="#ef6c00", capsize=6, lw=2, zorder=9)
+        ax.annotate("week end", (x0 + plan["E"], plan["end_price"]), xytext=(8, -3), textcoords="offset points",
+                    fontsize=8, color="#ef6c00")
+    return f
+
+
+def send_plan(send, plan, item, photo):
+    png = draw(item, "SPX", "| orange = this week", overlay=_overlay_plan(plan))
+    sent = photo(png, plan_text(plan) + "\n" + _calib(item))
+    if sent:
+        send(details(item, "SPX"), None, sent)
+    else:
+        send(plan_text(plan))
+
+
+# ───────── المقارنة نهاية الأسبوع ─────────
+def _day_closes(bars):
+    out = {}
+    for b in bars:
+        out[b.t.date()] = b
+    return out
+
+
+def resolve(plan, bars5):
+    """يقارن المسار المتوقع بالفعلي. bars5: شموع 5 دقايق SPX. يرجع dict النتيجة أو None إذا الأسبوع ما اكتمل."""
+    monday = date.fromisoformat(plan["week"])
+    friday = monday + timedelta(days=4)
+    week = [b for b in bars5 if monday <= b.t.date() <= friday]
+    if not week:
+        return None
+    ref, exp = plan["ref_price"], plan["end_price"]
+    close = week[-1].c
+    hi_w, lo_w = max(b.h for b in week), min(b.l for b in week)
+    dcl = _day_closes(week)
+    inv = any((c.c <= plan["stop"] if plan["side"] > 0 else c.c >= plan["stop"]) for c in dcl.values())
+    direction = (close - ref) * (exp - ref) > 0
+    tube = plan["end_lo"] <= close <= plan["end_hi"]
+    reached = []
+    for p in plan["points"]:
+        if p["group"] != "main":
+            continue
+        hit = next((b for b in week if b.l <= p["phi"] and b.h >= p["plo"]), None)
+        reached.append((p["name"], hit.t if hit else None, datetime.fromisoformat(p["t"])))
+    verdict = ("✅ المسار صح" if direction and tube and not inv else
+               "🟡 الاتجاه صح والمسافة غلط" if direction and not inv else "❌ المسار غلط")
+    return dict(week=plan["week"], kind=plan["kind"], side=plan["side"], ref_price=ref, expected_end=exp,
+                actual_close=close, exp_move=exp - ref, act_move=close - ref, direction_ok=int(direction),
+                tube_ok=int(tube), invalidated=int(inv), verdict=verdict, hi=hi_w, lo=lo_w, reached=reached,
+                points_reached=sum(1 for r in reached if r[1]), bars=week)
+
+
+def result_text(plan, r):
+    fm = lambda t: fmt_time(t, 'D')
+    L = [f"🗓️ مقارنة الأسبوع {plan['week']} — SPX: {r['verdict']}",
+         f"المتوقع: {r['expected_end']:,.1f} ({r['exp_move']:+,.1f} نقطة) | نطاق {plan['end_lo']:,.1f}–{plan['end_hi']:,.1f}",
+         f"الفعلي: إغلاق {r['actual_close']:,.1f} ({r['act_move']:+,.1f} نقطة) | أعلى {r['hi']:,.1f} وأدنى {r['lo']:,.1f}",
+         f"الفرق: {r['actual_close'] - r['expected_end']:+,.1f} نقطة",
+         f"الاتجاه: {'صح' if r['direction_ok'] else 'غلط'} | داخل النطاق: {'نعم' if r['tube_ok'] else 'لا'} | "
+         f"الإبطال ({plan['stop']:,.1f}): {'انكسر' if r['invalidated'] else 'ما انكسر'}"]
+    for name, hit, exp_t in r["reached"]:
+        if hit:
+            L.append(f"النقطة {name}: لمس نطاقها {fm(hit)} (المتوقع {fm(exp_t)})")
+        else:
+            L.append(f"النقطة {name}: ما وصل نطاقها هذا الأسبوع (المتوقع {fm(exp_t)})")
+    return "\n".join(L)
+
+
+def draw_result(plan, r):
+    import io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ref_date = datetime.fromisoformat(plan["ref_t"]).date()
+    days = sorted({b.t.date() for b in r["bars"]})
+    idx = {}
+    for d in days:
+        k, cur = 0, ref_date
+        while cur < d:
+            cur, k = _next_day(cur), k + 1
+        idx[d] = k - 1
+    hour, cur = [], None
+    for b in r["bars"]:                                      # شموع ساعة من الخمس دقايق
+        k = (b.t.date(), (b.t.hour * 60 + b.t.minute - 570) // 60)
+        if k != cur:
+            hour.append([b.t, b.o, b.h, b.l, b.c])
+            cur = k
+        else:
+            hour[-1][2], hour[-1][3], hour[-1][4] = max(hour[-1][2], b.h), min(hour[-1][3], b.l), b.c
+    fig, ax = plt.subplots(figsize=(10, 5.6))
+    for t, o, h, l, c in hour:
+        x = idx[t.date()] + (t.hour * 60 + t.minute - 570) / 390
+        col = "#0a8f55" if c >= o else "#c62828"
+        ax.vlines(x + 0.07, l, h, color=col, lw=1)
+        ax.vlines(x + 0.07, min(o, c), max(o, c), color=col, lw=5)
+    anc = _week_path(plan)
+    ax.plot([a for a, _ in anc], [v for _, v in anc], color="#ef6c00", lw=3, label="expected path")
+    ax.errorbar([plan["E"]], [plan["end_price"]], yerr=[[plan["end_price"] - plan["end_lo"]],
+                                                         [plan["end_hi"] - plan["end_price"]]],
+                color="#ef6c00", capsize=7, lw=2)
+    ax.scatter([plan["E"]], [r["actual_close"]], marker="*", s=220, color="#1565c0", zorder=9, label="actual close")
+    ax.axhline(plan["stop"], color="#c62828", ls=":", lw=1)
+    ax.text(0, plan["stop"], " invalidation", color="#c62828", fontsize=8, va="bottom")
+    ax.axhline(plan["ref_price"], color="#777", ls="--", lw=0.8)
+    ax.set_xticks([idx[d] + 0.5 for d in days])
+    ax.set_xticklabels([f"{EN_DAY[d.weekday()]} {d.month}/{d.day}" for d in days], fontsize=8)
+    ax.set_title(f"SPX week {plan['week']}  expected (orange) vs actual   [{'OK' if r['verdict'].startswith('✅') else 'partial' if r['verdict'].startswith('🟡') else 'wrong'}]", fontsize=10)
+    ax.grid(alpha=0.2)
+    ax.legend(fontsize=8, loc="upper left")
+    ax.yaxis.tick_right()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def log_result(r):
+    os.makedirs(STATS_DIR, exist_ok=True)
+    path = _p("waves_weekly_log.csv")
+    new = not os.path.exists(path)
+    with open(path, "a", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, WEEKLY_FIELDS, extrasaction="ignore")
+        if new:
+            w.writeheader()
+        w.writerow(dict(r, side="CALL" if r["side"] > 0 else "PUT"))
+    rows = list(csv.DictReader(open(path, encoding="utf-8")))
+    n = len(rows)
+    ok = lambda k: sum(int(r[k]) for r in rows)
+    L = ["# خطة الأسبوع بموجات إليوت: المتوقع مقابل الفعلي", "",
+         f"أسابيع مقارنة: {n} | الاتجاه صح: {ok('direction_ok')}/{n} | داخل النطاق: {ok('tube_ok')}/{n} | "
+         f"الإبطال انكسر: {ok('invalidated')}/{n}", "",
+         "| الأسبوع | النوع | المرجع | المتوقع | الفعلي | الاتجاه | النطاق | الحكم |", "|---|---|---|---|---|---|---|---|"]
+    for r in rows[::-1]:
+        L.append(f"| {r['week']} | {r['kind']} | {float(r['ref_price']):,.0f} | {float(r['expected_end']):,.0f} | "
+                 f"{float(r['actual_close']):,.0f} | {'✓' if r['direction_ok'] == '1' else '✗'} | "
+                 f"{'✓' if r['tube_ok'] == '1' else '✗'} | {r['verdict']} |")
+    with open(_p("waves_weekly.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+    return n, ok("direction_ok"), ok("tube_ok")
+
+
+def weekly_tick(api, send, photo, fetch5, now=None):
+    """يشتغل مع كل دورة (يفحص كل 15 دقيقة). يقارن الأسابيع المنتهية، وينشئ خطة الأسبوع الجاري إذا ما فيه."""
+    if time.time() - _LASTW["t"] < 900:
+        return
+    _LASTW["t"] = time.time()
+    now = now or datetime.now(NY)
+    st = _load()
+    wk = monday_of(now).isoformat()
+    changed = False
+    for w, plan in sorted(st["plans"].items()):
+        if w >= wk or plan.get("resolved") or plan.get("status") != "ok":
+            continue
+        r = resolve(plan, fetch5())
+        if not r:
+            continue
+        plan["resolved"] = True
+        changed = True
+        n, dir_ok, tube_ok = log_result(r)
+        text = result_text(plan, r) + f"\n📊 حصيلة {n} أسبوع: الاتجاه صح {dir_ok}، داخل النطاق {tube_ok}"
+        sent = photo(draw_result(plan, r), text)
+        if not sent:
+            send(text)
+    if wk not in st["plans"]:
+        plan, item = build_plan(api, now)
+        st["plans"][wk] = plan
+        changed = True
+        if item:
+            send_plan(send, plan, item, photo)
+        else:
+            send("🗓️ خطة الأسبوع (موجات إليوت): ما فيه عد موجي واضح على الشموع اليومية الحين، فما فيه مسار أعطيه. "
+                 "أعيد المحاولة الأسبوع الجاي.")
+    if changed:
+        _save(st)

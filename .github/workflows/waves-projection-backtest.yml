@@ -1,0 +1,30 @@
+name: Waves Projection Backtest
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - backtests/waves_projection_backtest.py
+      - bots/waves_plan.py
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python backtests/waves_projection_backtest.py
+      - name: Save result
+        run: |
+          git config user.name "spx-bot"
+          git config user.email "spx-bot@users.noreply.github.com"
+          git add stats/waves_projection_backtest.md stats/waves_projection_backtest.json
+          git commit -m "waves projection backtest result" || exit 0
+          for i in 1 2 3; do git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0; sleep 5; done

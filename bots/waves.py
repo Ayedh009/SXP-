@@ -377,138 +377,19 @@ def which(ns):
 
 
 # ───────────────────────── الرسم ─────────────────────────
-def projection(item):
-    """النقاط المكتملة (فهرس، سعر، اسم) والمتوقعة للموجات الجاية (تقريبية) وتصحيح ABC بعد الموجة 5."""
-    kind, piv = item["kind"], item["piv"]
-    names = {"W3": "012", "W5": "01234", "C": ["0", "1", "2", "3", "4", "5", "A", "B"]}[kind]
-    known = [(q.i, q.p, str(n)) for q, n in zip(piv, names)]
-    s = -item["side"] if kind == "C" else item["side"]
-    x = [s * q.p for q in piv]
-    fut, abc = [], []
-    if kind == "W3":
-        x3 = x[2] + 1.618 * (x[1] - x[0])
-        x4 = x3 - 0.382 * (x3 - x[2])
-        x5 = x4 + (x[1] - x[0])                      # الموجة 5 تساوي الموجة 1 تقريباً
-        fut = [("3", x3), ("4", x4), ("5", x5)]
-        a0 = x4
-    elif kind == "W5":
-        x5 = x[4] + 0.618 * (x[3] - x[0])
-        fut = [("5", x5)]
-        a0 = x[4]
-    else:
-        fut = [("C", s * item["target"])]
-        a0 = None
-    if a0 is not None:
-        a = fut[-1][1] - a0
-        b = a0 + 0.5 * a
-        abc = [("A", a0), ("B", b), ("C", b - a)]
-    legs = [known[k][0] - known[k - 1][0] for k in range(1, len(known))]
-    step = max(3, round(0.6 * sum(legs) / max(len(legs), 1)))
-    idx = known[-1][0]
-    out_f, out_a = [], []
-    for name, price in fut:
-        idx += round(step * (1.5 if name == "3" else 1))
-        out_f.append((idx, s * price, name))
-    for name, price in abc:
-        idx += step
-        out_a.append((idx, s * price, name))
-    return known, out_f, out_a
-
-
-def explain(item):
-    """سطرين بالعربي: وين وصلنا ووين المتوقع."""
-    known, fut, abc = projection(item)
-    done = {"W3": "موجة 1 و2 مكتملة", "W5": "موجات 1 إلى 4 مكتملة",
-            "C": "دفعة 5 موجات ثم A وB مكتملة"}[item["kind"]]
-    nxt = " ثم ".join(f"{n} عند {p:,.1f}" for _, p, n in fut)
-    txt = f"📐 الحين: {done}\nالمتوقع (تقريبي): {nxt}"
-    if abc:
-        txt += "\nبعدها تصحيح: " + " ثم ".join(f"{n} {p:,.1f}" for _, p, n in abc)
-    return txt
+def explain(item, symbol="SPX"):
+    """سطر مختصر: وين وصلنا ووين المتوقع (التفاصيل الكاملة في waves_plan.details)."""
+    import waves_plan
+    known, pts = waves_plan.enrich(item, symbol)
+    done = {"W3": "موجة 1 و2 مكتملة", "W5": "موجات 1 إلى 4 مكتملة", "C": "دفعة 5 موجات ثم A وB مكتملة"}[item["kind"]]
+    main = [p for p in pts if p["group"] == "main"]
+    nxt = " ثم ".join(f"{p['name']} عند {p['price']:,.1f}" for p in main)
+    return f"📐 الحين: {done}\nالمتوقع: {nxt}"
 
 
 def draw_png(item, symbol):
-    """صورة الشارت: نقاط الموجات المكتملة بخط مستمر، والمتوقعة بخط متقطع، مع مستوى الكسر والوقف والهدف."""
-    import io
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
-
-    bars = item["series"]
-    known, fut, abc = projection(item)
-    n = len(bars)
-    lo = max(0, known[0][0] - 12)
-    future_end = max([n - 1] + [i for i, _, _ in fut + abc])
-    right = future_end - lo + 2
-    fig, ax = plt.subplots(figsize=(9.5, 5.6))
-    # ظل أخضر/أحمر خفيف لمنطقة الهدف والوقف
-    ax.axhspan(min(item["level"], item["target"]), max(item["level"], item["target"]), color="#0a8f55", alpha=0.06)
-    ax.axhspan(min(item["level"], item["stop"]), max(item["level"], item["stop"]), color="#c62828", alpha=0.06)
-    for i in range(lo, n):
-        c = bars[i]
-        col = "#0a8f55" if c.c >= c.o else "#c62828"
-        x = i - lo
-        ax.vlines(x, c.l, c.h, color=col, lw=1.0, zorder=2)
-        ax.add_patch(Rectangle((x - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6),
-                               facecolor=col, edgecolor=col, lw=0.6, zorder=3))
-    xs = [i - lo for i, _, _ in known]
-    ys = [p for _, p, _ in known]
-    ax.plot(xs, ys, color="#1565c0", lw=2.2, marker="o", ms=6, zorder=6)
-    prev = None
-    for i, p, name in known:
-        up = prev is None or p >= prev
-        ax.annotate(name, (i - lo, p), xytext=(0, 10 if up else -17), textcoords="offset points",
-                    ha="center", fontsize=12, fontweight="bold", color="#1565c0", zorder=7)
-        prev = p
-    cur = (known[-1][0] - lo, known[-1][1])
-    for pts, col in ((fut, "#6a1b9a"), (abc, "#8d8d8d")):
-        if not pts:
-            continue
-        px = [cur[0]] + [i - lo for i, _, _ in pts]
-        py = [cur[1]] + [p for _, p, _ in pts]
-        ax.plot(px, py, color=col, lw=1.8, ls="--", marker="o", ms=6, mfc="white", zorder=5)
-        pv = cur[1]
-        for i, p, name in pts:
-            ax.annotate(f"{name}?  {p:,.0f}", (i - lo, p), xytext=(0, 10 if p >= pv else -17),
-                        textcoords="offset points", ha="center", fontsize=10, fontweight="bold", color=col)
-            pv = p
-        cur = (pts[-1][0] - lo, pts[-1][1])
-    for val, col, name in ((item["level"], "#e6a100", "break"), (item["stop"], "#c62828", "stop"),
-                           (item["target"], "#0a8f55", "target")):
-        ax.axhline(val, color=col, lw=1, ls=":", zorder=1)
-        ax.text(-0.8, val, f"{name} {val:,.1f} ", color=col, fontsize=8.5, va="center", ha="right",
-                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=col, lw=0.6), clip_on=False)
-    if "entry" in item and "t" in item:
-        for i in range(lo, n):
-            if bars[i].t == item["t"]:
-                ax.scatter([i - lo], [item["entry"]], marker="^" if item["side"] > 0 else "v",
-                           s=130, color="#000000", zorder=8)
-                break
-    # الوقت: نكتب التاريخ عند أول شمعة في كل يوم
-    ticks, labels, last_day = [], [], None
-    step = max(1, (n - lo) // 7)
-    for t in range(0, n - lo, step):
-        b = bars[lo + t].t
-        ticks.append(t)
-        labels.append(b.strftime("%m/%d\n%H:%M") if b.date() != last_day else b.strftime("%H:%M"))
-        last_day = b.date()
-    ax.set_xticks(ticks)
-    ax.set_xticklabels(labels, fontsize=8)
-    ax.axvline(n - 1 - lo + 0.5, color="#999999", lw=0.8)
-    ax.text(n - 1 - lo + 0.8, ax.get_ylim()[0], "now", fontsize=8, color="#777777", va="bottom")
-    ax.set_xlim(-1, right)
-    y0, y1 = ax.get_ylim()
-    ax.set_ylim(y0 - 0.04 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    ax.set_title(f"{symbol} {LABEL_EN[item['frame']]} - Elliott {item['kind']}   solid = done, dashed = projected (approx.)",
-                 fontsize=10)
-    ax.grid(alpha=0.18)
-    ax.yaxis.tick_right()
-    fig.subplots_adjust(left=0.16)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
-    plt.close(fig)
-    return buf.getvalue()
+    import waves_plan
+    return waves_plan.draw(item, symbol)
 
 
 def _chats(chat=None):
@@ -536,7 +417,7 @@ def send_photo(png, caption, chat=None, reply_to=None):
     return sent
 
 
-def send_charts(api, ns, chat=None):
+def send_charts(api, ns, chat=None, send=None):
     """أمر «موجات»: صورة لكل نموذج جاهز حالياً."""
     if not ns:
         return
@@ -545,7 +426,10 @@ def send_charts(api, ns, chat=None):
     _, armed = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
     for a in armed:
         try:
-            send_photo(draw_png(a, symbol), _msg_armed(symbol, a) + "\n" + explain(a), chat)
+            import waves_plan
+            sent = send_photo(draw_png(a, symbol), _msg_armed(symbol, a) + "\n" + explain(a, symbol), chat)
+            if sent and send:
+                send(waves_plan.details(a, symbol), chat, sent)
         except Exception as e:
             print("waves chart:", type(e).__name__, e)
 
@@ -606,10 +490,15 @@ def _msg_exit(symbol, row):
 
 
 def _announce(send, text, item, symbol):
-    """صورة الموجات مع الوصف. لو فشل الرسم يرسل النص لحاله."""
+    """صورة الموجات مع وصف مختصر، ثم رسالة بتفاصيل الحساب والمصادر. لو فشل الرسم يرسل النص لحاله."""
+    import waves_plan
     try:
-        sent = send_photo(draw_png(item, symbol), text + "\n" + explain(item))
+        sent = send_photo(draw_png(item, symbol), text + "\n" + explain(item, symbol))
         if sent:
+            try:
+                send(waves_plan.details(item, symbol), reply_to=sent)
+            except Exception as e:
+                print("waves details:", type(e).__name__, e)
             return sent
     except Exception as e:
         print("waves chart:", type(e).__name__, e)
@@ -649,6 +538,13 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
 
 def tick(api, ns, send=None):
     """ينادى كل دورة. يسجل الصفقات اللي انتهت، ويحدّث تقرير الشهر، ويرسل التنبيهات عبر send(text, chat=None, reply_to=None)."""
+    if send is not None and os.getenv("WAVES_WEEKLY", "1") != "0":
+        try:                       # خطة الأسبوع ومقارنة الأسبوع المنتهي (ما تحتاج السوق مفتوح)
+            import waves_plan
+            waves_plan.weekly_tick(api, send, lambda png, cap: send_photo(png, cap),
+                                   lambda: fetch(api, SYMBOLS["SPX"]))
+        except Exception as e:
+            print("waves weekly:", type(e).__name__, e)
     if not ns or ns.stale or time.time() - _LAST["t"] < INTERVAL:
         return
     _LAST["t"] = time.time()
@@ -721,6 +617,8 @@ def parse(text):
     """يرجع "show" أو "stats" أو None."""
     t = (text or "").strip(" .!؟?،").lower().split("@")[0]
     words = t.split()
+    if t in ("خطة الاسبوع", "خطة الأسبوع", "الاسبوع", "الأسبوع", "خطه الاسبوع", "موجات الاسبوع", "موجات الأسبوع", "/week"):
+        return "week"
     if not words or words[0] not in ("موجات", "الموجات", "امواج", "الامواج", "/waves"):
         return None
     return "stats" if " ".join(words[1:]) in ("نتائج", "النتائج") else "show"
@@ -744,7 +642,23 @@ def stats_text():
     return "\n".join(L)
 
 
+def send_week(api, chat=None, send=None):
+    """أمر «خطة الأسبوع»: يرسل خطة الأسبوع الجاري بالرسم، وينشئها إذا ما فيه."""
+    import waves_plan
+    from datetime import datetime as _dt
+    now = _dt.now(waves_plan.NY)
+    plan, item = waves_plan.build_plan(api, now)
+    if not item:
+        return send("🗓️ ما فيه عد موجي واضح على الشموع اليومية الحين.", chat) if send else None
+    png = waves_plan.draw(item, "SPX", "| orange = this week", overlay=waves_plan._overlay_plan(plan))
+    sent = send_photo(png, waves_plan.plan_text(plan) + "\n" + waves_plan._calib(item), chat)
+    if sent and send:
+        send(waves_plan.details(item, "SPX"), chat, sent)
+
+
 def answer(api, ns, cmd):
+    if cmd == "week":
+        return "🗓️ خطة الأسبوع: أجهزها وأرسلها بالصورة…"
     if cmd == "stats":
         with LOCK:
             return stats_text()
