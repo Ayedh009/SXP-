@@ -6,6 +6,8 @@ on:
     paths:
       - backtests/waves_backtest.py
       - bots/waves.py
+      - bots/waves_rules.py
+      - tests/test_waves_rules.py
 
 permissions:
   contents: write
@@ -20,6 +22,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
       - run: python backtests/waves_backtest.py
       - name: Save result
         run: |

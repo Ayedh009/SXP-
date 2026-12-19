@@ -16,7 +16,18 @@
   • في ABC: B ما تتجاوز نهاية الدفعة، وترجع 38%–89% من A
 الإرشادات (فيبوناتشي) ما تلغي النموذج، تنحسب في «الجودة» عشان نشوف بعد شهر هل ترفع النجاح.
 
-الأوامر: موجات — موجات نتائج
+التحقق الصارم والدرجات (bots/waves_rules.py، اختباراته tests/test_waves_rules.py):
+  • كل نموذج يطلع معه: رقم الموجة ودرجتها، الشروط الصارمة المتحققة، نقطة إبطال العد (بداية الموجة 1)، نطاق الإبطال الصارم
+    (نهاية الموجة 1 للـ W5)، وسبب الإلغاء لو انكسر شرط في 2 أو 3 أو 4 (أو B)
+  • التركيب الداخلي: ساق دافعة = 5 موجات داخلية، تصحيحية = 3 (أو مثلث). WAVES_INTERNAL=flag (يعلّم) | require (يرفض) | off
+  • الفريم الأعلى يؤكد قواعد 2 و4 قبل قبول الترقيم على الأدنى (5→15، 15→60، 60→240). WAVES_HTF=require|flag|off
+    ما ينطبق على موجة C (تصحيحية). بيانات الفريم الأعلى القليلة (<40 شمعة) ما تمنع، تتعلّم «غير متاح»
+  • الفريمات تتخصص: WAVES_FRAMES=15,60 (مضاعفات 5 دقايق؛ 3 دقايق مو متاحة من مصدر البيانات). الخريطة: WAVES_HTF_MAP=15:60,60:240
+  • هدف الموجة 5: نهاية 4 + طول الموجة 1 (WAVES_W5_TARGET=w1)، أو القديم fib = 0.618×(0→3). الامتداد 1.618× يتعلّم، والانقطاع
+    (ما تجاوزت قمة 3) يذكر
+  • الدرجات: دفعة مكتملة 1-5 = «موجة 1 كبرى»، ثم «2 كبرى» ما ترجع لبدايتها، ثم «3 كبرى» عند تجاوز قمتها، ولو رجعت لبدايتها فهو تصحيح A-B-C
+
+الأوامر: موجات (تشمل حالة العد وسبب الإلغاء) — موجات نتائج
 """
 import csv
 import json
@@ -27,6 +38,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import clock
+import waves_rules
 
 ZZ_ATR = 2.0                 # انعكاس القمة أو القاع بوحدة ATR
 ATR_N = 14
@@ -34,7 +46,17 @@ STOP_ATR = 0.25              # الوقف خلف نقطة الإبطال بمق�
 MIN_RR = 1.0                 # أقل عائد/مخاطرة لقبول الإعداد
 MAX_WAIT = {5: 36, 15: 24, 60: 12}     # أقصى شموع بين تأكيد آخر قمة/قاع وكسر المستوى
 MAX_HOLD = {5: 36, 15: 24, 60: 12}     # أقصى شموع بعد الدخول، بعدها يخرج بسعر الإغلاق
-LIVE_FRAMES = (15, 60)
+LIVE_FRAMES = tuple(int(x) for x in os.getenv("WAVES_FRAMES", "15,60").replace(" ", "").split(",") if x)   # فريمات التحليل، تُخصص بالإعداد
+# الفريم الأعلى لتأكيد قواعد الموجتين 2 و4 قبل قبول الترقيم على الفريم الأدنى
+HTF_MAP = {5: 15, 15: 60, 60: 240}
+for _kv in os.getenv("WAVES_HTF_MAP", "").split(","):
+    if ":" in _kv:
+        _a, _b = _kv.split(":", 1)
+        HTF_MAP[int(_a)] = int(_b)
+HTF_MODE = os.getenv("WAVES_HTF", "require")           # require يرفض غير المؤكد | flag يعلّم فقط | off
+INTERNAL_MODE = os.getenv("WAVES_INTERNAL", "flag")     # التركيب الداخلي 5/3: flag يعلّم | require يرفض اللي يخالف | off
+W5_TARGET = os.getenv("WAVES_W5_TARGET", "w1")          # w1 = نهاية 4 + طول الموجة 1 | fib = نهاية 4 + 0.618×(0→3) (القديم)
+REJECTS = {"htf": 0, "internal": 0}
 LABEL_FRAME = {5: "5د", 15: "ربع ساعة", 60: "ساعة"}
 LABEL_EN = {5: "5m", 15: "15m", 60: "1H"}
 KINDS = {"W3": "موجة 3", "W5": "موجة 5", "C": "موجة C"}
@@ -157,7 +179,9 @@ def _w5(p):
         return None
     r2, r4 = (x[1] - x[2]) / w1, (x[3] - x[4]) / w3
     q = int(0.382 <= r2 <= 0.786) + int(0.236 <= r4 <= 0.5) + int(w3 >= 1.618 * w1)
-    return dict(kind="W5", side=s, level=s * x[3], base=s * x[4], target=s * (x[4] + 0.618 * (x[3] - x[0])), last=p[-1], q=q, piv=p[-5:])
+    tgt = x[4] + (w1 if W5_TARGET == "w1" else 0.618 * (x[3] - x[0]))
+    return dict(kind="W5", side=s, level=s * x[3], base=s * x[4], target=s * tgt, ext_target=s * (x[4] + 1.618 * w1),
+                last=p[-1], q=q, piv=p[-5:])
 
 
 def _c(p):
@@ -225,7 +249,57 @@ def broken(seg, t, base):
     return min(b.l for b in seg) <= base if t > 0 else max(b.h for b in seg) >= base
 
 
-def scan(bars, frame, intraday=False, mult=ZZ_ATR):
+def prep_htf(series, minutes):
+    """يجهز الفريم الأعلى مرة وحدة: الشموع، القمم والقيعان (زجزاج سببي)، والمتوسط."""
+    if len(series) < 40:
+        return None
+    atr = atr_series(series)
+    return dict(bars=series, min=minutes, piv=zigzag(series, atr), atr=atr)
+
+
+def htf_status(htf, cand, tclose):
+    """هل الفريم الأعلى يؤكد قواعد 2 و4 لنفس الاتجاه عند وقت tclose؟ يرجع (True|False|None، نص). None = ما ينطبق أو بيانات قليلة."""
+    if cand["kind"] == "C":
+        return None, "موجة C تصحيحية: التأكيد من الفريم الأعلى غير مطبق"
+    if not htf:
+        return None, "بيانات الفريم الأعلى قليلة"
+    m = timedelta(minutes=htf["min"])
+    k = 0
+    while k < len(htf["piv"]) and htf["bars"][htf["piv"][k].at].t + m <= tclose:
+        k += 1
+    p = htf["piv"][max(k - 8, 0):k]
+    same = [c for c in candidates(p) if c["kind"] in ("W3", "W5") and c["side"] == cand["side"]]
+    name = LABEL_FRAME.get(htf["min"], f"{htf['min']}د")
+    if same:
+        c = same[-1]
+        seg = [b for b in htf["bars"][c["last"].i + 1:] if b.t + m <= tclose]
+        if broken(seg, c["side"], c["base"]):
+            return False, f"الفريم الأعلى ({name}): انكسر قاع الموجة {2 if c['kind'] == 'W3' else 4}"
+        return True, f"الفريم الأعلى ({name}) يؤكد: {KINDS[c['kind']]} صحيحة (قواعد 2 و4 محققة)"
+    if any(c["side"] == -cand["side"] for c in candidates(p) if c["kind"] in ("W3", "W5")):
+        return False, f"الفريم الأعلى ({name}) عكس الاتجاه"
+    return False, f"الفريم الأعلى ({name}) ما فيه عد دافع صحيح باتجاهه"
+
+
+def _vet(cand, bars, atr, i, frame, htf):
+    """فلاتر الإشارة: الفريم الأعلى والتركيب الداخلي. يرجع (مقبول، معلومات تنضاف للنموذج)."""
+    info = {}
+    if HTF_MODE != "off":
+        ok, txt = htf_status(htf, cand, bars[i].t + timedelta(minutes=frame))
+        info.update(htf=ok, htf_text=txt)
+        if HTF_MODE == "require" and ok is False:
+            REJECTS["htf"] += 1
+            return False, info
+    if INTERNAL_MODE != "off":
+        sd = waves_rules.cand_internal(cand, bars, atr, zigzag)
+        info.update(internal=sd["status"], internal_waves=sd["waves"])
+        if INTERNAL_MODE == "require" and sd["status"] == "fail":
+            REJECTS["internal"] += 1
+            return False, info
+    return True, info
+
+
+def scan(bars, frame, intraday=False, mult=ZZ_ATR, htf=None):
     """يرجع (الصفقات، الجاهزة). الجاهزة نماذج مكتملة تنتظر كسر المستوى عند آخر شمعة."""
     if len(bars) < 40:
         return [], []
@@ -253,13 +327,17 @@ def scan(bars, frame, intraday=False, mult=ZZ_ATR):
             made = plan(cand, atr[i], bars[i].c)
             if not made:
                 continue
+            good, info = _vet(cand, bars, atr, i, frame, htf)
+            if not good:
+                continue
             stop, target, rr = made
             entry = bars[i].c
             res = simulate(bars, i, t, entry, stop, target, frame, intraday)
             mirror = simulate(bars, i, -t, entry, 2 * entry - stop, 2 * entry - target, frame, intraday)
             trades.append(dict(kind=cand["kind"], frame=frame, side=t, quality=cand["q"], t=bars[i].t,
                                entry=entry, stop=stop, target=target, rr=rr, mirror_R=mirror["R"], piv=cand["piv"],
-                               level=cand["level"], **res))
+                               level=cand["level"], cand=cand, count=waves_rules.best_count(piv[max(k - 8, 0):k]),
+                               ext_target=cand.get("ext_target"), **info, **res))
     armed = []
     if k >= 3:
         for cand in candidates(piv[max(k - 8, 0):k]):
@@ -271,7 +349,11 @@ def scan(bars, frame, intraday=False, mult=ZZ_ATR):
                 continue
             made = plan(cand, atr[-1], cand["level"])
             if made:
-                armed.append(dict(cand, stop=made[0], target=made[1], rr=made[2], frame=frame))
+                good, info = _vet(cand, bars, atr, n - 1, frame, htf)
+                if good:
+                    armed.append(dict(cand, stop=made[0], target=made[1], rr=made[2], frame=frame,
+                                      count=waves_rules.best_count(piv[max(k - 8, 0):k]),
+                                      degree=waves_rules.degree_state(piv[:k]), **info))
     return trades, armed
 
 
@@ -308,7 +390,12 @@ def run_all(bars5, symbol, frames, now=None, intraday=False):
         series = resample(bars5, frame)
         if now is not None:
             series = closed_only(series, frame, now)
-        trades, ready = scan(series, frame, intraday)
+        hm = HTF_MAP.get(frame)
+        hs = None
+        if hm and HTF_MODE != "off":
+            hser = resample(bars5, hm)
+            hs = prep_htf(closed_only(hser, hm, now) if now is not None else hser, hm)
+        trades, ready = scan(series, frame, intraday, htf=hs)
         for it in trades + ready:
             it["series"] = series
         out += trades
@@ -445,6 +532,23 @@ def send_photo(png, caption, chat=None, reply_to=None):
     return sent
 
 
+def diagnosis(bars5, now=None):
+    """حالة العد الحالية لكل فريم: أفضل عد، شروطه، أو سبب الإلغاء، والدرجة الكبرى."""
+    L = []
+    for frame in LIVE_FRAMES:
+        series = resample(bars5, frame)
+        if now is not None:
+            series = closed_only(series, frame, now)
+        if len(series) < 40:
+            L.append(f"⏱ {LABEL_FRAME.get(frame, frame)}: شموع قليلة")
+            continue
+        piv = zigzag(series, atr_series(series))
+        c = waves_rules.best_count(piv[-8:])
+        d = waves_rules.degree_state(piv)
+        L.append(f"⏱ {LABEL_FRAME.get(frame, frame)}:\n" + waves_rules.describe(c, frame, d))
+    return "\n".join(L)
+
+
 def send_charts(api, ns, chat=None, send=None):
     """أمر «موجات»: صورة لكل نموذج جاهز حالياً."""
     if not ns:
@@ -452,6 +556,12 @@ def send_charts(api, ns, chat=None, send=None):
     symbol = which(ns)
     bars = bars_for(api, symbol)
     _, armed = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
+    if send:
+        try:
+            send("〰️ حالة العد الموجي — " + label(symbol) + "\n" + diagnosis(bars, ns.now) +
+                 f"\n(مرفوض بسبب الفريم الأعلى: {REJECTS['htf']} | بسبب التركيب الداخلي: {REJECTS['internal']})", chat)
+        except Exception as e:
+            print("waves diagnosis:", type(e).__name__, e)
     for a in armed:
         try:
             import waves_plan
@@ -472,13 +582,15 @@ def _load_alerts():
             d = json.load(fh)
     except (OSError, ValueError):
         d = {}
-    for k, v in (("entry", {}), ("silent", []), ("armed", []), ("exit", [])):
+    for k, v in (("entry", {}), ("silent", []), ("armed", []), ("exit", []), ("info", {})):
         d.setdefault(k, v)
     return d
 
 
 def _save_alerts(d):
     d["silent"], d["armed"], d["exit"] = d["silent"][-400:], d["armed"][-400:], d["exit"][-400:]
+    if len(d["info"]) > 100:
+        d["info"] = dict(list(d["info"].items())[-100:])
     if len(d["entry"]) > 400:
         d["entry"] = dict(list(d["entry"].items())[-400:])
     os.makedirs(STATS_DIR, exist_ok=True)
@@ -494,19 +606,43 @@ def _side(t):
     return "🟢 كول CALL" if t > 0 else "🔴 بوت PUT"
 
 
+def _wave_lines(it):
+    """أسطر الموجة: رقمها ودرجتها، الشروط الصارمة، نقطة الإبطال، الفريم الأعلى، التركيب الداخلي، ملاحظات الهدف."""
+    L = []
+    c = it.get("count")
+    if c:
+        L.append(waves_rules.describe(c, it["frame"], it.get("degree")))
+    if it.get("htf_text"):
+        L.append(("✅ " if it.get("htf") else "⚠️ " if it.get("htf") is False else "ℹ️ ") + it["htf_text"])
+    st = it.get("internal")
+    if st == "ok":
+        L.append("✅ التركيب الداخلي: دفعية 5 موجات وتصحيحية 3 موجات")
+    elif st == "fail":
+        bad = [f"{waves_rules.WAVE_NAME[n]}: {r['text']}" for n, r in it.get("internal_waves", []) if r["status"] == "fail"]
+        L.append("⚠️ التركيب الداخلي يخالف: " + "، ".join(bad[:2]))
+    elif st == "unclear":
+        L.append("ℹ️ التركيب الداخلي غير حاسم (شموع قليلة داخل الموجات)")
+    if it["kind"] == "W5":
+        ext = it.get("ext_target")
+        L.append("🎯 الهدف = نهاية الموجة 4 + طول الموجة 1"
+                 + (f"؛ امتداد 1.618× عند {ext:,.1f}" if ext else "")
+                 + "؛ لو ما تجاوزت قمة الموجة 3 فهي منقطعة وتنتهي الدفعة")
+    return "\n".join(L)
+
+
 def _msg_armed(symbol, a):
     way = "فوق" if a["side"] > 0 else "تحت"
     return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"👀 نموذج {KINDS[a['kind']]} جاهز على {LABEL_FRAME[a['frame']]}\n"
             f"ينتظر إغلاق شمعة {way} {a['level']:,.1f}\n"
-            f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}")
+            f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}\n" + _wave_lines(a))
 
 
 def _msg_entry(symbol, tr):
     return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"{_side(tr['side'])} — {KINDS[tr['kind']]} — {LABEL_FRAME[tr['frame']]}\n"
             f"الدخول {tr['entry']:,.1f} | الوقف {tr['stop']:,.1f} | الهدف {tr['target']:,.1f}\n"
-            f"عائد/مخاطرة {tr['rr']:.1f} | جودة {tr['quality']}")
+            f"عائد/مخاطرة {tr['rr']:.1f} | جودة {tr['quality']}\n" + _wave_lines(tr))
 
 
 def _msg_exit(symbol, row):
@@ -539,12 +675,29 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
         return
     st = _load_alerts()
     first = not os.path.exists(_alerts_path())
+    akey = lambda x: f"{symbol}|{x['frame']}|{x['kind']}|{x['side']}|{x['level']:.1f}"
+    now_keys = {akey(a) for a in armed}
+    fired = {akey(tr) for tr in trades}
+    for k, inf in list(st["info"].items()):                  # نموذج أُرسل «جاهز» ثم اختفى بدون دخول = ملغي أو انتهت مهلته
+        if not k.startswith(symbol + "|") or k in now_keys or k in fired:
+            if k in fired:
+                st["info"].pop(k, None)
+            continue
+        st["info"].pop(k, None)
+        px = getattr(ns, "price", None)
+        why = waves_rules.broke_live(inf["kind"], inf["side"], inf["base"],
+                                     px if px else inf["base"] + inf["side"], px if px else inf["base"] - inf["side"]) \
+            if px else None
+        why = why or "انتهت مهلة الانتظار أو انكسر شرط (2 أو 3 أو 4) على الشموع"
+        send(f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n🚫 أُلغي نموذج {KINDS[inf['kind']]} على {LABEL_FRAME[inf['frame']]}\n"
+             f"السبب: {why}")
     if os.getenv("WAVES_ARMED", "1") != "0":
         for a in armed:
-            k = f"{symbol}|{a['frame']}|{a['kind']}|{a['side']}|{a['level']:.1f}"
+            k = akey(a)
             if k in st["armed"]:
                 continue
             st["armed"].append(k)
+            st["info"][k] = dict(kind=a["kind"], side=a["side"], frame=a["frame"], base=a["base"])
             _announce(send, _msg_armed(symbol, a), a, symbol)
     for tr in trades:
         k = _key(symbol, tr)

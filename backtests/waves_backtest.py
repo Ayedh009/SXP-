@@ -61,6 +61,49 @@ HEAD = ["| | العدد | نجاح / تعادل | مجموع R | متوسط R | 
         "|---|---|---|---|---|---|---|---|"]
 
 
+VARIANTS = (
+    ("القديم: بدون فريم أعلى، هدف 5 = 0.618×(0→3)", dict(HTF_MODE="off", INTERNAL_MODE="off", W5_TARGET="fib")),
+    ("هدف الموجة 5 = طول الموجة 1", dict(HTF_MODE="off", INTERNAL_MODE="off", W5_TARGET="w1")),
+    ("+ تأكيد الفريم الأعلى (قواعد 2 و4)", dict(HTF_MODE="require", INTERNAL_MODE="off", W5_TARGET="w1")),
+    ("+ التركيب الداخلي 5/3 إلزامي", dict(HTF_MODE="require", INTERNAL_MODE="require", W5_TARGET="w1")),
+)
+
+
+def run_variant(bars, name, intraday, cfg, frames=FRAMES):
+    """يشغل البوت بإعداد معين ويرجع الصفقات المنتهية (ويرجع الإعداد الأصلي)."""
+    old = {k: getattr(waves, k) for k in cfg}
+    for k, v in cfg.items():
+        setattr(waves, k, v)
+    try:
+        waves.REJECTS.update(htf=0, internal=0)
+        trades, _ = waves.run_all(bars, name, frames, None, intraday)
+        return [t for t in trades if t["R"] is not None], dict(waves.REJECTS)
+    finally:
+        for k, v in old.items():
+            setattr(waves, k, v)
+
+
+def variants_section(bars, name, intraday):
+    out = ["### مقارنة القواعد الجديدة (كل الفريمات)", "",
+           "كل صف يضيف شرطاً على اللي قبله. لو الشرط يحسّن المتوسط بدون ما يقتل عدد الصفقات فهو يفيد، وإلا لا.", "",
+           "| الإعداد | العدد | نجاح / تعادل | متوسط R | مجموع R | مرفوض بالفريم الأعلى | مرفوض داخلياً |", "|---|---|---|---|---|---|---|"]
+    for label, cfg in VARIANTS:
+        rows, rej = run_variant(bars, name, intraday, cfg)
+        st = waves.summarize(rows)
+        if st:
+            out.append(f"| {label} | {st['n']} | {st['win']:.0f}% / {st['be']:.0f}% | {st['avg']:+.2f} ±{st['se']:.2f} | "
+                       f"{st['sum']:+.1f} | {rej['htf']} | {rej['internal']} |")
+        else:
+            out.append(f"| {label} | 0 | - | - | - | {rej['htf']} | {rej['internal']} |")
+    rows, _ = run_variant(bars, name, intraday, dict(HTF_MODE="off", INTERNAL_MODE="flag", W5_TARGET="w1"))
+    out += ["", "### حسب حالة التركيب الداخلي (بدون إلزام)", "",
+            "لو «سليم» ما يتفوق على «يخالف» فالتحقق من الداخل ما يضيف شي.", "", *HEAD]
+    for stt, lab in (("ok", "سليم"), ("fail", "يخالف"), ("unclear", "غير حاسم")):
+        part = [r for r in rows if r.get("internal") == stt]
+        out.append(line(f"التركيب الداخلي {lab}", waves.summarize(part)))
+    return out + [""]
+
+
 def main():
     api = s.Yahoo()
     L = ["# اختبار موجات إليوت على آخر 60 يوم", "",
@@ -96,6 +139,10 @@ def main():
             part = [r for r in rows if r["quality"] == q]
             if part:
                 L.append(line(f"جودة {q}", waves.summarize(part), waves.summarize([r for r in control if r["quality"] == q])))
+        try:
+            L += [""] + variants_section(bars, name, intraday)
+        except Exception as e:
+            L += ["", f"مقارنة القواعد الجديدة فشلت: {type(e).__name__}: {e}", ""]
         L += ["", "### حسب الشهر (ربع ساعة وساعة)", "", "| الشهر | العدد | نجاح | مجموع R | متوسط R | عكسها R |", "|---|---|---|---|---|---|"]
         live = [r for r in rows if r["frame"] in waves.LIVE_FRAMES]
         for month in sorted({r["t"].strftime("%Y-%m") for r in live}):
