@@ -259,6 +259,22 @@ def enrich(item, symbol, now=None):
     """يضيف لكل نقطة: الأوقات الحقيقية والمستويات القريبة. item فيه series و frame."""
     series, frame = item["series"], item["frame"]
     known, pts = project(item)
+    n = len(series)
+    if pts and pts[0]["i"] <= n - 1:
+        # الوقت المتوقع للنقطة الأولى مضى والسعر ما وصلها: نحسب من الحين بدل ما نرسمها في الماضي
+        p0 = pts[0]
+        span = max(p0["ihi"] - p0["ilo"], 2)
+        lo_i = max(p0["ilo"], n)
+        hi_i = max(p0["ihi"], lo_i + max(2, span // 2))
+        new_i = (lo_i + hi_i) // 2
+        delta = new_i - p0["i"]
+        for q in pts:
+            q["i"] += delta
+            q["ilo"] += delta
+            q["ihi"] += delta
+        p0["ilo"], p0["ihi"], p0["late"] = lo_i, hi_i, True
+    if pts and pts[0]["ilo"] < n <= pts[0]["i"]:
+        pts[0]["ilo"] = n                       # بداية نطاق الوقت ما تكون قبل الحين
     levels = real_levels(series)
     atr = sum(c.h - c.l for c in series[-14:]) / max(len(series[-14:]), 1)
     for p in pts:
@@ -307,6 +323,8 @@ def lines(item, symbol):
     out = []
     for p in pts:
         when = "الوقت مضى" if p["past"] else fmt_time(p["t"], frame)
+        if p.get("late"):
+            when += " (تأخرت عن وقتها المتوقع، فالحساب من الحين)"
         span = "" if p["past"] else f" (من {fmt_time(p['t_lo'], frame)} إلى {fmt_time(p['t_hi'], frame)})"
         lv = " | عند " + "، ".join(f"{n} {v:,.1f}" for n, v in p["levels"]) if p["levels"] else ""
         tag = "تصحيح " if p["group"] == "abc" else ""
