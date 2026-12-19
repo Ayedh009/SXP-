@@ -227,6 +227,7 @@ def main():
     with open(os.path.join(STATS, "waves_projection_backtest.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
     summary["ratios"] = ratios
+    summary["hold"] = hold
     with open(os.path.join(STATS, "waves_projection_backtest.json"), "w", encoding="utf-8") as fh:
         json.dump(summary, fh, ensure_ascii=False)
     print("\n".join(L))

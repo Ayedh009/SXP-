@@ -270,17 +270,34 @@ def enrich(item, symbol, now=None):
 
 
 # ───────────────────────── النصوص ─────────────────────────
-def _calib(item):
+def _hist():
     try:
         with open(os.path.join(STATS_DIR, "waves_projection_backtest.json"), encoding="utf-8") as fh:
-            data = json.load(fh)
+            return json.load(fh)
     except (OSError, ValueError):
+        return {}
+
+
+def _calib(item):
+    """سطر الدقة التاريخية: يقول بصراحة كم النطاق يصيب خارج العينة مقابل نطاق الكتب والعشوائي."""
+    h = _hist()
+    row = (h.get("hold") or {}).get(item["kind"])
+    if row and row.get("n", 0) >= 20:
+        return (f"\n📊 تاريخياً (اختبار خارج العينة، {row['n']} حالة): نهاية الموجة وقعت داخل النطاق {row['emp']:.0f}% "
+                f"(نطاق الكتب {row['book']:.0f}%، نطاق عشوائي {row['rand']:.0f}%)")
+    row = h.get(f"{item['kind']}|{item['frame']}")
+    if row and row.get("n", 0) >= 20:
+        return (f"\n📊 تاريخياً ({row['n']} حالة): نطاق الكتب أصاب {row['band']:.0f}% "
+                f"مقابل {row['rand']:.0f}% لنطاق عشوائي")
+    return ""
+
+
+def _weekly_hist():
+    w = _hist().get("weekly")
+    if not w:
         return ""
-    row = data.get(f"{item['kind']}|{item['frame']}")
-    if not row or row.get("n", 0) < 20:
-        return ""
-    return (f"\n📊 تاريخياً ({row['n']} حالة على {FR_FRAME.get(item['frame'], item['frame'])}): "
-            f"وصل السعر لنطاق النقطة التالية {row['band']:.0f}% والوقت داخل النطاق {row['time']:.0f}%")
+    return (f"\n📊 تاريخياً ({w['n']} أسبوع): اتجاه الخطة صح {w['direction']:.0f}% (عملة 50%)، "
+            f"والإغلاق داخل النطاق {w['tube']:.0f}%")
 
 
 def lines(item, symbol):
@@ -299,9 +316,11 @@ def lines(item, symbol):
 
 
 def details(item, symbol):
-    L, _, _ = lines(item, symbol)
+    L, _, pts = lines(item, symbol)
+    note = ("\nملاحظة: النقطة الأولى فقط معايرة من التاريخ، وما بعدها مرجع نظري ما انقاس."
+            if pts and pts[0]["src"] == "7" else "")
     base = "الإبطال: إغلاق " + ("تحت" if item["side"] > 0 else "فوق") + f" {item['stop']:,.1f}"
-    return ("📐 تفاصيل الحساب (تقديرات من نسب فيبوناتشي، مو أكيدة):\n" + "\n".join(L) + "\n" + base +
+    return ("📐 تفاصيل الحساب (تقديرات، مو أكيدة):\n" + "\n".join(L) + "\n" + base + note +
             _calib(item) + "\nالمصادر: [1] Frost & Prechter  [2] eSignal manual ch.10  [3] MetaTrader5 Elliott  "
                            "[4] BabyPips  [5] LuxAlgo  [6] TradingView guide  [7] باكتست البوت. الأوقات بتوقيت نيويورك.")
 
@@ -524,7 +543,7 @@ def plan_text(plan):
             f"الإغلاق المرجعي {plan['ref_price']:,.1f}\n"
             f"المتوقع نهاية الأسبوع: {d} نحو {plan['end_price']:,.1f} ({pct:+.1f}%) | نطاق {plan['end_lo']:,.1f}–{plan['end_hi']:,.1f}"
             f"{nxt}\nالإبطال: إغلاق يومي {'تحت' if plan['side'] > 0 else 'فوق'} {plan['stop']:,.1f}\n"
-            f"⚠️ مسار تقديري من نسب فيبوناتشي، ونهاية الأسبوع تنقارن بالفعلي تلقائياً.")
+            f"⚠️ مسار تقديري، ونهاية الأسبوع تنقارن بالفعلي تلقائياً.{_weekly_hist()}")
 
 
 def _week_path(plan):
