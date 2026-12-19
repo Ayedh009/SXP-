@@ -681,6 +681,7 @@ def send_week(api, chat=None, send=None):
     if plan["kind"] == "R":
         send_photo(waves_plan.draw_range(plan, bars), waves_plan.plan_text(plan), chat)
         send_photo(waves_plan.draw_days(plan, bars), waves_plan.days_text(plan), chat)
+        send_photo(waves_plan.draw_intraday(plan, bars), waves_plan.intraday_text(plan), chat)
         return
     png = waves_plan.draw(item, "SPX", "| orange = this week", overlay=waves_plan._overlay_plan(plan))
     sent = send_photo(png, waves_plan.plan_text(plan) + "\n" + waves_plan._calib(item), chat)

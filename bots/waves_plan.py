@@ -525,29 +525,136 @@ def _ema(vals, n):
     return e
 
 
-def day_plan(bars, monday, ref, sigma):
-    """خطة كل يوم: الافتتاح (إغلاق أمس المتوقع)، المدى المعتاد لنفس اليوم من الأسبوع (وسيط آخر سنة)،
-    وميل خفيف من الاتجاه (متوسط 20/50 + حركة 5 أيام). بدون ميل واضح يكون الإغلاق قريب من الافتتاح."""
+EARLY = {date(2026, 11, 27), date(2026, 12, 24), date(2027, 11, 26)}      # إغلاق مبكر 1:00 م
+
+
+def _slots(d):
+    """أوقات نهاية شموع الساعة (نيويورك) لليوم: 9:30 افتتاح ثم 10:30…16:00 (أو حتى 13:00 بالإغلاق المبكر)."""
+    return [10.5, 11.5, 12.5, 13.0] if d in EARLY else [10.5, 11.5, 12.5, 13.5, 14.5, 15.5, 16.0]
+
+
+def intraday_profile(hourly):
+    """من شموع الساعة: لكل يوم أسبوع، متوسط انحراف مسار اليوم عن الخط المستقيم (بنسبة المدى)،
+    وأكثر ساعة تتكرر فيها قمة اليوم وقاعه. يرجع {يوم: dict} أو {}."""
+    days = {}
+    for c in hourly or []:
+        days.setdefault(c.t.date(), []).append(c)
+    acc = {}
+    for d, cs in sorted(days.items())[-130:]:
+        if d in EARLY or len(cs) != 7:
+            continue
+        o = cs[0].o
+        hi, lo = max(c.h for c in cs), min(c.l for c in cs)
+        rng = hi - lo
+        if rng <= 0:
+            continue
+        fin = cs[-1].c - o
+        dev = [((c.c - o) - fin * (k + 1) / 7) / rng for k, c in enumerate(cs)]
+        hs = max(range(7), key=lambda k: cs[k].h)
+        ls = min(range(7), key=lambda k: cs[k].l)
+        a = acc.setdefault(d.weekday(), dict(dev=[[] for _ in range(7)], hs=[], ls=[]))
+        for k in range(7):
+            a["dev"][k].append(dev[k])
+        a["hs"].append(hs)
+        a["ls"].append(ls)
+    out = {}
+    med = lambda v: sorted(v)[len(v) // 2]
+    mode = lambda v: max(set(v), key=v.count)
+    for wd, a in acc.items():
+        if len(a["hs"]) >= 12:
+            out[wd] = dict(dev=[med(x) for x in a["dev"]], hs=mode(a["hs"]), ls=mode(a["ls"]), n=len(a["hs"]))
+    return out
+
+
+def order_blocks(bars, ref):
+    """أوردر بلوك يومي: آخر شمعة عكسية قبل اندفاع قوي (جسم ≥ 1.2 × متوسط المدى وإغلاق خارج الشمعة السابقة).
+    طلب (صاعد) لو الاندفاع صعودي، عرض لو هبوطي. نبقي غير المخترق فقط ونأخذ الأقرب لكل جهة."""
+    seg = bars[-90:]
+    avg = sum(b.h - b.l for b in seg[-20:]) / max(len(seg[-20:]), 1)
+    found = []
+    for i in range(1, len(seg)):
+        c, pv = seg[i], seg[i - 1]
+        body = c.c - c.o
+        if abs(body) < 1.2 * avg:
+            continue
+        if body > 0 and c.c > pv.h and pv.c < pv.o:
+            kind = "demand"
+        elif body < 0 and c.c < pv.l and pv.c > pv.o:
+            kind = "supply"
+        else:
+            continue
+        later = seg[i + 1:]
+        if kind == "demand" and any(x.c < pv.l for x in later):
+            continue
+        if kind == "supply" and any(x.c > pv.h for x in later):
+            continue
+        found.append((kind, pv.l, pv.h, pv.t.date().isoformat()))
+    dem = [f for f in found if f[0] == "demand" and f[2] <= ref]
+    sup = [f for f in found if f[0] == "supply" and f[1] >= ref]
+    out = []
+    if dem:
+        out.append(max(dem, key=lambda f: f[2]))
+    if sup:
+        out.append(min(sup, key=lambda f: f[1]))
+    return [dict(kind=k, lo=l, hi=h, date=d) for k, l, h, d in out]
+
+
+def day_plan(bars, monday, ref, sigma, hourly=None):
+    """خطة كل يوم تداول (العطل تنحذف): الافتتاح، المدى المعتاد لنفس اليوم من الأسبوع (وسيط آخر سنة)،
+    وميل من الاتجاه (متوسط 20/50 وحركة 5 أيام). ومسار داخل اليوم بالساعة من سلوك نفس اليوم تاريخياً."""
     rec = bars[-260:]
     closes = [b.c for b in rec]
     e20, e50 = _ema(closes, 20), _ema(closes, 50)
     sg = lambda x: 1 if x > 0 else -1 if x < 0 else 0
     score = sg(ref - e20) + sg(e20 - e50) + sg(ref - closes[-6])
-    side = sg(score) if score else sg(ref - closes[-11])      # دائماً فيه ميل، بحجم يتبع قوة الاتفاق
+    side = sg(score) if score else sg(ref - closes[-11])
     force = max(abs(score), 1) / 3
+    prof = intraday_profile(hourly)
+    obs = order_blocks(bars, ref)
+    lv = real_levels(bars)
     out, op = [], ref
     for i in range(5):
+        d = monday + timedelta(days=i)
+        if not _trading(d):
+            continue
         rs = sorted(b.h - b.l for b in rec if b.t.weekday() == i)
         rng = rs[len(rs) // 2] if rs else sigma / 2.2
+        if d in EARLY:
+            rng *= 0.6
         cl = op + side * 0.3 * force * rng
         extra = max(rng - abs(cl - op), 0) / 2
-        out.append(dict(day=i, date=(monday + timedelta(days=i)).isoformat(), open=op, close=cl,
-                        high=max(op, cl) + extra, low=min(op, cl) - extra, rng=rng, side=side))
+        hi, lo = max(op, cl) + extra, min(op, cl) - extra
+        x = dict(day=i, date=d.isoformat(), open=op, close=cl, high=hi, low=lo, rng=rng, side=side,
+                 early=d in EARLY)
+        pr = prof.get(i)
+        slots = _slots(d)
+        n = len(slots)
+        if pr and n == 7:
+            path = []
+            for k in range(7):
+                v = op + (cl - op) * (k + 1) / 7 + pr["dev"][k] * rng
+                path.append(min(max(v, lo), hi))
+            path[-1] = cl
+            hs, ls = pr["hs"], pr["ls"]
+            x["prof_n"] = pr["n"]
+        else:                                        # بدون سجل ساعة: خط مستقيم والقمة/القاع أول وآخر اليوم
+            path = [op + (cl - op) * (k + 1) / n for k in range(n)]
+            hs, ls = (0, n - 1) if side <= 0 else (n - 1, 0)
+        x["path"], x["hs"], x["ls"], x["slots"] = path, hs, ls, slots
+        if out:       # أمس = اليوم السابق في الخطة، مو آخر جلسة فعلية
+            q = out[-1]
+            yl = [("أعلى أمس", q["high"]), ("أدنى أمس", q["low"]), ("إغلاق أمس", q["close"])]
+        else:
+            yl = [(n_, v_) for n_, v_ in lv if "أمس" in n_]
+        x["levels"] = [(nm, v) for nm, v in yl + [t for t in lv if "أمس" not in t[0]]
+                       if lo - 0.6 * rng <= v <= hi + 0.6 * rng]
+        x["obs"] = [o for o in obs if o["hi"] >= lo - 0.6 * rng and o["lo"] <= hi + 0.6 * rng]
+        out.append(x)
         op = cl
     return out
 
 
-def range_plan(bars, monday, E, now_iso=""):
+def range_plan(bars, monday, E, now_iso="", hourly=None):
     """سيناريو الأسبوع بدون عد موجي: نطاق ±1σ (σ = انحراف حركة 5 أيام آخر سنة)، وكسر أعلى/أدنى آخر 5 أيام مع هدف كل جهة."""
     if len(bars) < 60:
         return None
@@ -569,10 +676,10 @@ def range_plan(bars, monday, E, now_iso=""):
     below = [p for p in lv if p < dn_t]
     up_target = min(above) if above and min(above) <= up_t + 1.5 * sigma else up_t + 0.5 * sigma
     dn_target = max(below) if below and max(below) >= dn_t - 1.5 * sigma else dn_t - 0.5 * sigma
-    days = day_plan(bars, monday, ref, sigma)
+    days = day_plan(bars, monday, ref, sigma, hourly)
     return dict(week=monday.isoformat(), created=now_iso, status="ok", kind="R", side=0, ref_price=ref, E=E,
                 ref_t=bars[-1].t.isoformat(), stop=0.0, sigma=sigma, up_trigger=up_t, up_target=up_target,
-                dn_trigger=dn_t, dn_target=dn_target, up_src=up_src, dn_src=dn_src, days=days, anchors=[(0, ref), (E, ref)], end_price=ref,
+                dn_trigger=dn_t, dn_target=dn_target, up_src=up_src, dn_src=dn_src, days=days, v=2, anchors=[(0, ref), (E, ref)], end_price=ref,
                 end_lo=ref - sigma, end_hi=ref + sigma, points=[], resolved=False)
 
 
@@ -625,7 +732,12 @@ def build_plan(api, now):
     item = item_from_bars(bars)
     if item:
         return plan_from_item(item, bars[-1].c, monday, E, now.isoformat()), item, bars
-    return range_plan(bars, monday, E, now.isoformat()), None, bars
+    try:
+        hourly = api._fetch(DAILY_SYMBOL, "1h", "2y")
+    except Exception as e:
+        print("hourly:", type(e).__name__)
+        hourly = []
+    return range_plan(bars, monday, E, now.isoformat(), hourly), None, bars
 
 
 def plan_text(plan):
@@ -674,61 +786,95 @@ def _overlay_plan(plan):
     return f
 
 
-def draw_range(plan, bars):
-    """سيناريو الأسبوع: شموع يومية + ثلاثة مسارات يوم بيوم (صعود، تذبذب، هبوط) داخل نطاق ±σ."""
-    import io
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
+AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"]
 
-    seg = bars[-30:]
-    n = len(seg)
-    monday = date.fromisoformat(plan["week"])
-    days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
-    x0 = n - 1                                    # آخر شمعة (المرجع)
-    xs = [x0 + 1 + i for i in range(5)]           # الأيام الخمسة القادمة
-    ref, lo, hi = plan["ref_price"], plan["end_lo"], plan["end_hi"]
-    ut, ug, dt_, dg = plan["up_trigger"], plan["up_target"], plan["dn_trigger"], plan["dn_target"]
-    fig, ax = plt.subplots(figsize=(10.5, 6))
+
+def _hm(h):
+    return f"{int(h)}:{int(round((h % 1) * 60)):02d}"
+
+
+def _win(end):
+    st = end - (0.5 if end in (13.0, 16.0) else 1)
+    return f"{_hm(st)}–{_hm(end)}"
+
+
+def _fix_overlap(vals, gap):
+    ys = list(vals)
+    for i in range(1, len(ys)):
+        ys[i] = max(ys[i], ys[i - 1] + gap)
+    return ys
+
+
+def _candles(ax, seg):
+    from matplotlib.patches import Rectangle
     for i, c in enumerate(seg):
         col = "#0a8f55" if c.c >= c.o else "#c62828"
         ax.vlines(i, c.l, c.h, color=col, lw=1)
         ax.add_patch(Rectangle((i - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6), facecolor=col, edgecolor=col))
-    ax.add_patch(Rectangle((x0 + 0.5, lo), 5, hi - lo, facecolor="#ef6c00", alpha=0.10, edgecolor="#ef6c00", lw=1))
-    ax.axhline(ref, color="#777", ls="--", lw=0.8)
-    up = [ref, ref + (ut - ref) * 0.6, ut, (ut + ug) / 2, ug]
-    dn = [ref, ref + (dt_ - ref) * 0.5, dt_, (dt_ + dg) / 2, dg]
-    mid = [ref + (hi - ref) * 0.35, ref - (ref - lo) * 0.3, ref + (hi - ref) * 0.2, ref - (ref - lo) * 0.15, ref]
-    ax.plot([x0] + xs, up + [ug], color="#0a8f55", lw=2.2, marker="o", ms=4)
-    ax.plot([x0] + xs, dn + [dg], color="#c62828", lw=2.2, marker="o", ms=4)
-    ax.plot([x0] + xs, [ref] + mid, color="#555", lw=1.6, ls="--", marker="o", ms=3)
-    # أسماء المستويات بدون تداخل
-    items = sorted([(ug, "target up", "#0a8f55"), (hi, "+1 sigma", "#ef6c00"), (ut, "break up", "#e6a100"),
-                    (ref, "ref close", "#777"), (dt_, "break down", "#e6a100"), (lo, "-1 sigma", "#ef6c00"),
-                    (dg, "target down", "#c62828")])
-    gap = (max(c.h for c in seg) - min(c.l for c in seg)) * 0.035
-    ys = [v for v, _, _ in items]
-    for i in range(1, len(ys)):
-        ys[i] = max(ys[i], ys[i - 1] + gap)
-    for (v, name, col), y in zip(items, ys):
-        ax.text(x0 + 5.8, y, f"{name} {v:,.0f}", color=col, fontsize=8.5, va="center")
-        ax.hlines(v, x0 + 0.5, x0 + 5.5, color=col, lw=0.8, ls=":")
-    ax.set_xticks(list(range(0, n, max(1, n // 6))) + xs)
-    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, max(1, n // 6))] +
-                       [days[i] for i in range(5)], fontsize=8)
-    ax.set_xlim(-1, x0 + 10)
-    ax.set_title(f"SPX weekly scenario {plan['week']}: green = up break, red = down break, "
-                 f"dashed = chop inside range", fontsize=10)
-    ax.grid(alpha=0.2)
-    ax.yaxis.tick_right()
+
+
+def _png(fig):
+    import io
+    import matplotlib.pyplot as plt
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
 
 
-AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"]
+def draw_range(plan, bars):
+    """الأسبوع: الشموع اليومية، المسار الأساسي (نفس أرقام الرسم يوم بيوم) وبديلا كسر الأعلى والأدنى، ونطاق ±σ."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
+    seg = bars[-20:]
+    n = len(seg)
+    x0 = n - 1
+    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    days = plan["days"]
+    ref, lo, hi = plan["ref_price"], plan["end_lo"], plan["end_hi"]
+    ut, ug, dt_, dg = plan["up_trigger"], plan["up_target"], plan["dn_trigger"], plan["dn_target"]
+    xs = [x0 + 1 + d["day"] for d in days]
+    m = len(days)
+    k1 = max(1, round(0.4 * m))
+
+    def alt(trig, tgt):
+        return [ref + (trig - ref) * j / k1 if j <= k1 else trig + (tgt - trig) * (j - k1) / max(m - k1, 1)
+                for j in range(1, m + 1)]
+
+    fig, ax = plt.subplots(figsize=(10.5, 6))
+    _candles(ax, seg)
+    ax.add_patch(Rectangle((x0 + 0.5, lo), 5, hi - lo, facecolor="#ef6c00", alpha=0.10, edgecolor="#ef6c00", lw=1))
+    ax.axhline(ref, color="#777", ls="--", lw=0.8)
+    ax.plot([x0] + xs, [ref] + alt(ut, ug), color="#0a8f55", lw=1.6, alpha=0.65, ls="-.", marker="o", ms=3)
+    ax.plot([x0] + xs, [ref] + alt(dt_, dg), color="#c62828", lw=1.6, alpha=0.65, ls="-.", marker="o", ms=3)
+    ax.plot([x0] + xs, [ref] + [d["close"] for d in days], color="#1565c0", lw=2.8, marker="o", ms=5, zorder=5)
+    ax.text(xs[-1], days[-1]["close"], f"  base end {days[-1]['close']:,.0f}", color="#1565c0", fontsize=8.5,
+            fontweight="bold", va="top", bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
+    items = sorted([(ug, "target up", "#0a8f55"), (hi, "+1 sigma", "#ef6c00"), (ut, "break up", "#e6a100"),
+                    (ref, "ref close", "#777"), (dt_, "break down", "#e6a100"), (lo, "-1 sigma", "#ef6c00"),
+                    (dg, "target down", "#c62828")])
+    gap = (max(c.h for c in seg) - min(c.l for c in seg)) * 0.035
+    for (v, name, col), y in zip(items, _fix_overlap([v for v, _, _ in items], gap)):
+        ax.text(x0 + 5.8, y, f"{name} {v:,.0f}", color=col, fontsize=8.5, va="center",
+                bbox=dict(fc="white", ec="none", pad=0.5))
+        ax.hlines(v, x0 + 0.5, x0 + 5.5, color=col, lw=0.8, ls=":")
+    step = max(1, n // 6)
+    first = date.fromisoformat(plan["week"])
+    lab = []
+    for i in range(5):
+        dd = first + timedelta(days=i)
+        lab.append(en[i] + ("\n(closed)" if not _trading(dd) else ""))
+    ax.set_xticks(list(range(0, n, step)) + [x0 + 1 + i for i in range(5)])
+    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, step)] + lab, fontsize=8)
+    ax.set_xlim(-1, x0 + 10)
+    ax.set_title(f"SPX weekly scenario {plan['week']}: blue = base path (same as day plan), "
+                 f"green/red dash-dot = break scenarios", fontsize=10)
+    ax.grid(alpha=0.2)
+    ax.yaxis.tick_right()
+    return _png(fig)
 
 
 def days_text(plan):
@@ -736,20 +882,29 @@ def days_text(plan):
     if not d:
         return ""
     way = {1: "صاعد 🟢", -1: "هابط 🔴", 0: "عرضي ⚪"}
-    L = ["📅 خطة الأسبوع يوم بيوم — SPX"]
+    L = ["📅 خطة الأسبوع يوم بيوم — SPX (المسار الأساسي، الخط الأزرق في رسمة الأسبوع)"]
     for x in d:
-        L.append(f"{AR_DAYS[x['day']]} {x['date'][5:]}: {way[x['side']]} | يفتح {x['open']:,.1f} | "
-                 f"الأعلى {x['high']:,.1f} والأدنى {x['low']:,.1f} | الإغلاق {x['close']:,.1f}")
-    L.append("المدى اليومي = وسيط مدى نفس اليوم من الأسبوع آخر سنة. الميل من متوسط 20/50 وحركة 5 أيام، "
-             "وحجمه يتبع قوة الاتفاق بين المؤشرات الثلاثة (حتى 30% من مدى اليوم) لأن الاتجاه ما ثبتت دقته. تنقارن بالفعلي كل يوم.")
+        L.append(f"{AR_DAYS[x['day']]} {x['date'][5:]}{' (إغلاق مبكر 1:00)' if x.get('early') else ''}: {way[x['side']]} | "
+                 f"يفتح {x['open']:,.1f} | الأعلى {x['high']:,.1f} والأدنى {x['low']:,.1f} | الإغلاق {x['close']:,.1f}")
+    closed = [AR_DAYS[i] for i in range(5) if not _trading(date.fromisoformat(plan["week"]) + timedelta(days=i))]
+    if closed:
+        L.append("🚫 السوق مقفل: " + "، ".join(closed) + " (عطلة)")
+    L.append("المدى اليومي = وسيط مدى نفس اليوم من الأسبوع آخر سنة. الميل من متوسط 20/50 وحركة 5 أيام، وحجمه يتبع "
+             "قوة الاتفاق بين المؤشرات الثلاثة (حتى 30% من مدى اليوم) لأن الاتجاه ما ثبتت دقته. تنقارن بالفعلي كل يوم.")
+    brk = []
+    if d[-1]["close"] > plan["up_trigger"]:
+        brk.append(f"المسار الأساسي ينتهي فوق مستوى الكسر الأعلى {plan['up_trigger']:,.0f}")
+    if d[-1]["close"] < plan["dn_trigger"]:
+        brk.append(f"المسار الأساسي ينتهي تحت مستوى الكسر الأدنى {plan['dn_trigger']:,.0f}")
+    if brk:
+        L.append("ℹ️ " + " ، ".join(brk) + " يعني سيناريو الكسر هو الأقرب.")
     return "\n".join(L)
 
 
 def draw_days(plan, bars):
-    """رسم يوم بيوم: شمعة متوقعة لكل يوم (الافتتاح والإغلاق والمدى)، فواصل الأيام، وخط الإغلاقات."""
+    """رسم يوم بيوم: شمعة متوقعة لكل يوم تداول (الافتتاح والإغلاق والمدى)، فواصل الأيام، العطل، وخط الإغلاقات."""
     import matplotlib
     matplotlib.use("Agg")
-    import io
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
@@ -757,44 +912,137 @@ def draw_days(plan, bars):
     n = len(seg)
     days = plan["days"]
     en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    monday = date.fromisoformat(plan["week"])
     fig, ax = plt.subplots(figsize=(10.5, 6))
-    for i, c in enumerate(seg):
-        col = "#0a8f55" if c.c >= c.o else "#c62828"
-        ax.vlines(i, c.l, c.h, color=col, lw=1)
-        ax.add_patch(Rectangle((i - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6), facecolor=col, edgecolor=col))
+    _candles(ax, seg)
     top = max(max(x["high"] for x in days), max(c.h for c in seg))
     bot = min(min(x["low"] for x in days), min(c.l for c in seg))
     pad = (top - bot) * 0.12
+    col_x = lambda wd: n + 1.5 + wd * 2.6
+    for wd in range(5):
+        dd = monday + timedelta(days=wd)
+        ax.axvline(col_x(wd) - 1.3, color="#999", ls="--", lw=0.8)
+        ax.text(col_x(wd), top + pad * 0.55, f"{en[wd]} {dd:%m-%d}", ha="center", fontsize=8, fontweight="bold")
+        if not _trading(dd):
+            ax.add_patch(Rectangle((col_x(wd) - 1.2, bot - pad * 0.8), 2.4, top - bot + pad * 1.6, facecolor="#bbb",
+                                   alpha=0.25, hatch="//", edgecolor="#999"))
+            ax.text(col_x(wd), (top + bot) / 2, "MARKET\nCLOSED", ha="center", fontsize=9, color="#555")
     xs = []
     for k, x in enumerate(days):
-        cx = n + 1.5 + k * 2.6
+        cx = col_x(x["day"])
         xs.append(cx)
         col = "#0a8f55" if x["close"] > x["open"] else "#c62828" if x["close"] < x["open"] else "#777"
-        ax.axvline(cx - 1.3, color="#999", ls="--", lw=0.8)
-        ax.add_patch(Rectangle((cx - 0.8, x["low"]), 1.6, x["high"] - x["low"], facecolor=col, alpha=0.08, edgecolor=col, lw=0.8, ls=":"))
+        ax.add_patch(Rectangle((cx - 0.9, x["low"]), 1.8, x["high"] - x["low"], facecolor=col, alpha=0.08,
+                               edgecolor=col, lw=0.8, ls=":"))
         ax.vlines(cx, x["low"], x["high"], color=col, lw=1.3)
-        ax.add_patch(Rectangle((cx - 0.3, min(x["open"], x["close"])), 0.6, max(abs(x["close"] - x["open"]), (top - bot) * 0.004),
+        ax.add_patch(Rectangle((cx - 0.3, min(x["open"], x["close"])), 0.6,
+                               max(abs(x["close"] - x["open"]), (top - bot) * 0.004),
                                facecolor="none", edgecolor=col, lw=2))
-        ax.text(cx, top + pad * 0.55, f"{en[x['day']]} {x['date'][5:]}", ha="center", fontsize=8, fontweight="bold")
         ax.text(cx, x["high"] + pad * 0.12, f"H {x['high']:,.0f}", ha="center", fontsize=7.5, color=col)
-        ax.text(cx, x["low"] - pad * 0.28, f"L {x['low']:,.0f}", ha="center", fontsize=7.5, color=col)
-        ax.text(cx + 0.4, x["close"], f"C {x['close']:,.0f}", fontsize=8, color=col, va="bottom", fontweight="bold")
+        ax.text(cx, x["low"] - pad * 0.3, f"L {x['low']:,.0f}", ha="center", fontsize=7.5, color=col, va="top")
+        ax.text(cx + 0.35, x["close"], f"C {x['close']:,.0f}", fontsize=8, color=col, va="top", fontweight="bold",
+                bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
         if k == 0:
             ax.text(cx - 0.45, x["open"], f"O {x['open']:,.0f}", fontsize=7, color="#555", va="center", ha="right")
-    ax.plot([n - 1] + xs, [plan["ref_price"]] + [x["close"] for x in days], color="#1565c0", lw=1.8, marker="o", ms=4)
-    ax.axvline(n - 1 + 0.0, color="#999", ls="--", lw=0.8)
+    ax.plot([n - 1] + xs, [plan["ref_price"]] + [x["close"] for x in days], color="#1565c0", lw=1.8, marker="o", ms=4,
+            zorder=4)
+    ax.axvline(n - 1, color="#999", ls="--", lw=0.8)
     ax.axhline(plan["ref_price"], color="#777", ls=":", lw=0.8)
-    ax.set_xlim(-1, xs[-1] + 2.2)
-    ax.set_ylim(bot - pad * 0.8, top + pad)
+    ax.set_xlim(-1, col_x(4) + 1.8)
+    ax.set_ylim(bot - pad * 0.9, top + pad)
     ax.set_xticks(range(0, n, 2))
     ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, 2)], fontsize=8)
-    ax.set_title(f"SPX day-by-day plan, week {plan['week']} (box = expected range, outlined body = open to close)", fontsize=10)
+    ax.set_title(f"SPX day-by-day base plan, week {plan['week']} (box = expected range, outlined body = open to close)",
+                 fontsize=10)
     ax.grid(alpha=0.2)
     ax.yaxis.tick_right()
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
-    plt.close(fig)
-    return buf.getvalue()
+    return _png(fig)
+
+
+def draw_intraday(plan, bars):
+    """مصغّرات: لكل يوم تداول مسار الساعة داخل اليوم (شموع ساعة متوقعة)، مع القمة/القاع المتوقعين والمستويات والأوردر بلوك."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
+    days = plan["days"]
+    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    nm = {"أعلى أمس": "Y high", "أدنى أمس": "Y low", "إغلاق أمس": "Y close", "أعلى الأسبوع الماضي": "LW high",
+          "أدنى الأسبوع الماضي": "LW low", "أعلى الشهر الماضي": "LM high", "أدنى الشهر الماضي": "LM low"}
+    fig, axes = plt.subplots(2, 3, figsize=(14, 8))
+    axes = list(axes.flat)
+    for ax, x in zip(axes, days):
+        slots = x["slots"]
+        n = len(slots)
+        pts = [x["open"]] + x["path"]
+        w = 0.08 * x["rng"]
+        for k in range(n):
+            o, c = pts[k], pts[k + 1]
+            hi_k = max(o, c) + w
+            lo_k = min(o, c) - w
+            if k == x["hs"]:
+                hi_k = x["high"]
+            if k == x["ls"]:
+                lo_k = x["low"]
+            col = "#0a8f55" if c >= o else "#c62828"
+            ax.vlines(k, lo_k, hi_k, color=col, lw=1.2)
+            ax.add_patch(Rectangle((k - 0.3, min(o, c)), 0.6, max(abs(c - o), x["rng"] * 0.01), facecolor=col, edgecolor=col))
+        for ob in x["obs"]:
+            colr = "#0a8f55" if ob["kind"] == "demand" else "#c62828"
+            ax.add_patch(Rectangle((-0.6, ob["lo"]), n + 0.1, ob["hi"] - ob["lo"], facecolor=colr, alpha=0.15, edgecolor=colr, lw=0.8))
+            ax.text(-0.5, ob["hi"], "Demand OB" if ob["kind"] == "demand" else "Supply OB", fontsize=7, color=colr, va="bottom")
+        seen = set()
+        for name, v in x["levels"]:
+            lab = nm.get(name, name)
+            if lab in seen:
+                continue
+            seen.add(lab)
+            ax.axhline(v, color="#e6a100", lw=0.8, ls=":")
+            ax.text(n - 0.45, v, f"{lab} {v:,.0f}", fontsize=7, color="#b07800", va="bottom", ha="right")
+        ax.axhline(x["open"], color="#777", ls="--", lw=0.7)
+        ax.annotate(f"H {x['high']:,.0f}\n{_win(slots[x['hs']])}", (x["hs"], x["high"]), fontsize=7.5, color="#0a6",
+                    ha="center", va="bottom", xytext=(0, 3), textcoords="offset points")
+        ax.annotate(f"L {x['low']:,.0f}\n{_win(slots[x['ls']])}", (x["ls"], x["low"]), fontsize=7.5, color="#c62828",
+                    ha="center", va="top", xytext=(0, -3), textcoords="offset points")
+        ax.text(n - 0.6, x["close"], f"C {x['close']:,.0f}", fontsize=8.5, fontweight="bold", va="center", ha="left",
+                bbox=dict(fc="white", ec="#1565c0", pad=1.2))
+        pad = x["rng"] * 0.35
+        ax.set_ylim(min(x["low"], *(o["lo"] for o in x["obs"])) - pad if x["obs"] else x["low"] - pad,
+                    x["high"] + pad)
+        ax.set_xlim(-0.7, n + 0.8)
+        ax.set_xticks(range(n))
+        ax.set_xticklabels([_hm(t - (0.5 if t in (13.0, 16.0) else 1)) for t in slots], fontsize=7)
+        ax.set_title(f"{en[x['day']]} {x['date'][5:]}  O {x['open']:,.0f}  rng {x['rng']:.0f}"
+                     + ("  (early close)" if x.get("early") else ""), fontsize=10)
+        ax.grid(alpha=0.2)
+        ax.yaxis.tick_right()
+    for ax in axes[len(days):]:
+        ax.axis("off")
+    axes[-1].text(0, 0.9, "Hourly candles = typical shape of the same weekday\n(median of last ~6 months), scaled to the plan.\n"
+                  "H/L time = most frequent hour of the high/low.\nDemand/Supply OB = last unbroken daily order block.\n"
+                  "Y = yesterday, LW = last week, LM = last month.\nOrange dotted = real levels.",
+                  fontsize=9, va="top", transform=axes[-1].transAxes)
+    fig.suptitle(f"SPX intraday path per day, week {plan['week']}", fontsize=12)
+    fig.tight_layout()
+    return _png(fig)
+
+
+def intraday_text(plan):
+    L = ["🔎 داخل كل يوم (أوقات نيويورك، وبتوقيتك أقل بساعة)"]
+    for x in plan.get("days") or []:
+        sl = x["slots"]
+        t = f"{AR_DAYS[x['day']]}: الأعلى ~{x['high']:,.0f} غالباً بين {_win(sl[x['hs']])}، " \
+            f"والأدنى ~{x['low']:,.0f} بين {_win(sl[x['ls']])}، والإغلاق {x['close']:,.0f}"
+        for ob in x.get("obs") or []:
+            t += f" | {'أوردر بلوك طلب' if ob['kind'] == 'demand' else 'أوردر بلوك عرض'} {ob['lo']:,.0f}–{ob['hi']:,.0f}"
+        lv = [f"{n} {v:,.0f}" for n, v in (x.get("levels") or [])][:3]
+        if lv:
+            t += " | مستويات: " + "، ".join(lv)
+        L.append(t)
+    L.append("الشموع الساعية شكلها المعتاد لنفس اليوم (وسيط آخر 6 أشهر) مضبوط على أرقام الخطة، "
+             "فهي تقدير مو مسار مضمون.")
+    return "\n".join(L)
 
 
 def send_plan(send, plan, item, photo, bars=None):
@@ -803,6 +1051,7 @@ def send_plan(send, plan, item, photo, bars=None):
         if not sent:
             send(plan_text(plan))
         photo(draw_days(plan, bars), days_text(plan))
+        photo(draw_intraday(plan, bars), intraday_text(plan))
         return
     png = draw(item, "SPX", "| orange = this week", overlay=_overlay_plan(plan))
     sent = photo(png, plan_text(plan) + "\n" + _calib(item))
@@ -994,7 +1243,7 @@ def weekly_tick(api, send, photo, fetch5, now=None):
         if not sent:
             send(text)
     cur = st["plans"].get(wk)
-    if not cur or cur.get("status") != "ok":
+    if not cur or cur.get("status") != "ok" or (cur.get("kind") == "R" and cur.get("v") != 2):
         plan, item, bars = build_plan(api, now)
         st["plans"][wk] = plan
         changed = True
