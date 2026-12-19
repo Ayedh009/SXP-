@@ -518,6 +518,35 @@ def daily_item(api, now):
     return item_from_bars(bars), bars[-1].c
 
 
+def _ema(vals, n):
+    k, e = 2 / (n + 1), vals[0]
+    for v in vals[1:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def day_plan(bars, monday, ref, sigma):
+    """خطة كل يوم: الافتتاح (إغلاق أمس المتوقع)، المدى المعتاد لنفس اليوم من الأسبوع (وسيط آخر سنة)،
+    وميل خفيف من الاتجاه (متوسط 20/50 + حركة 5 أيام). بدون ميل واضح يكون الإغلاق قريب من الافتتاح."""
+    rec = bars[-260:]
+    closes = [b.c for b in rec]
+    e20, e50 = _ema(closes, 20), _ema(closes, 50)
+    sg = lambda x: 1 if x > 0 else -1 if x < 0 else 0
+    score = sg(ref - e20) + sg(e20 - e50) + sg(ref - closes[-6])
+    side = sg(score) if score else sg(ref - closes[-11])      # دائماً فيه ميل، بحجم يتبع قوة الاتفاق
+    force = max(abs(score), 1) / 3
+    out, op = [], ref
+    for i in range(5):
+        rs = sorted(b.h - b.l for b in rec if b.t.weekday() == i)
+        rng = rs[len(rs) // 2] if rs else sigma / 2.2
+        cl = op + side * 0.3 * force * rng
+        extra = max(rng - abs(cl - op), 0) / 2
+        out.append(dict(day=i, date=(monday + timedelta(days=i)).isoformat(), open=op, close=cl,
+                        high=max(op, cl) + extra, low=min(op, cl) - extra, rng=rng, side=side))
+        op = cl
+    return out
+
+
 def range_plan(bars, monday, E, now_iso=""):
     """سيناريو الأسبوع بدون عد موجي: نطاق ±1σ (σ = انحراف حركة 5 أيام آخر سنة)، وكسر أعلى/أدنى آخر 5 أيام مع هدف كل جهة."""
     if len(bars) < 60:
@@ -528,15 +557,22 @@ def range_plan(bars, monday, E, now_iso=""):
     mean = sum(ch) / len(ch)
     sigma = (sum((x - mean) ** 2 for x in ch) / len(ch)) ** 0.5
     wk = bars[-5:]
-    up_t, dn_t = max(b.h for b in wk), min(b.l for b in wk)
+    cap = 0.6 * sigma                       # المستوى ما يبعد عن المرجع أكثر من 0.6σ، وإلا السيناريو ما يمثل الأسبوع
+    up_t, up_src = max(b.h for b in wk), "أعلى آخر 5 أيام"
+    dn_t, dn_src = min(b.l for b in wk), "أدنى آخر 5 أيام"
+    if up_t > ref + cap:
+        up_t, up_src = ref + cap, "مرجع + 0.6σ"
+    if dn_t < ref - cap:
+        dn_t, dn_src = ref - cap, "مرجع − 0.6σ"
     lv = [p for _, p in real_levels(bars)]
     above = [p for p in lv if p > up_t]
     below = [p for p in lv if p < dn_t]
     up_target = min(above) if above and min(above) <= up_t + 1.5 * sigma else up_t + 0.5 * sigma
     dn_target = max(below) if below and max(below) >= dn_t - 1.5 * sigma else dn_t - 0.5 * sigma
+    days = day_plan(bars, monday, ref, sigma)
     return dict(week=monday.isoformat(), created=now_iso, status="ok", kind="R", side=0, ref_price=ref, E=E,
                 ref_t=bars[-1].t.isoformat(), stop=0.0, sigma=sigma, up_trigger=up_t, up_target=up_target,
-                dn_trigger=dn_t, dn_target=dn_target, anchors=[(0, ref), (E, ref)], end_price=ref,
+                dn_trigger=dn_t, dn_target=dn_target, up_src=up_src, dn_src=dn_src, days=days, anchors=[(0, ref), (E, ref)], end_price=ref,
                 end_lo=ref - sigma, end_hi=ref + sigma, points=[], resolved=False)
 
 
@@ -597,8 +633,8 @@ def plan_text(plan):
         return (f"🗓️ سيناريو الأسبوع (بدون عد موجي واضح) — SPX\n"
                 f"الإغلاق المرجعي {plan['ref_price']:,.1f}\n"
                 f"النطاق المتوقع: {plan['end_lo']:,.1f} – {plan['end_hi']:,.1f} (±{plan['sigma']:,.0f} نقطة = انحراف حركة الأسبوع آخر سنة)\n"
-                f"🟢 إغلاق فوق {plan['up_trigger']:,.1f} (أعلى آخر 5 أيام): الهدف {plan['up_target']:,.1f}\n"
-                f"🔴 إغلاق تحت {plan['dn_trigger']:,.1f} (أدنى آخر 5 أيام): الهدف {plan['dn_target']:,.1f}\n"
+                f"🟢 إغلاق فوق {plan['up_trigger']:,.1f} ({plan.get('up_src','أعلى آخر 5 أيام')}): الهدف {plan['up_target']:,.1f}\n"
+                f"🔴 إغلاق تحت {plan['dn_trigger']:,.1f} ({plan.get('dn_src','أدنى آخر 5 أيام')}): الهدف {plan['dn_target']:,.1f}\n"
                 f"بينهما: تذبذب داخل النطاق.\n"
                 f"⚠️ هذا نطاق إحصائي مو توقع اتجاه، ونهاية الأسبوع تنقارن بالفعلي تلقائياً.{_range_hist()}")
     d = "صعود" if plan["end_price"] >= plan["ref_price"] else "هبوط"
@@ -692,11 +728,81 @@ def draw_range(plan, bars):
     return buf.getvalue()
 
 
+AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"]
+
+
+def days_text(plan):
+    d = plan.get("days") or []
+    if not d:
+        return ""
+    way = {1: "صاعد 🟢", -1: "هابط 🔴", 0: "عرضي ⚪"}
+    L = ["📅 خطة الأسبوع يوم بيوم — SPX"]
+    for x in d:
+        L.append(f"{AR_DAYS[x['day']]} {x['date'][5:]}: {way[x['side']]} | يفتح {x['open']:,.1f} | "
+                 f"الأعلى {x['high']:,.1f} والأدنى {x['low']:,.1f} | الإغلاق {x['close']:,.1f}")
+    L.append("المدى اليومي = وسيط مدى نفس اليوم من الأسبوع آخر سنة. الميل من متوسط 20/50 وحركة 5 أيام، "
+             "وحجمه يتبع قوة الاتفاق بين المؤشرات الثلاثة (حتى 30% من مدى اليوم) لأن الاتجاه ما ثبتت دقته. تنقارن بالفعلي كل يوم.")
+    return "\n".join(L)
+
+
+def draw_days(plan, bars):
+    """رسم يوم بيوم: شمعة متوقعة لكل يوم (الافتتاح والإغلاق والمدى)، فواصل الأيام، وخط الإغلاقات."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import io
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
+    seg = bars[-12:]
+    n = len(seg)
+    days = plan["days"]
+    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    fig, ax = plt.subplots(figsize=(10.5, 6))
+    for i, c in enumerate(seg):
+        col = "#0a8f55" if c.c >= c.o else "#c62828"
+        ax.vlines(i, c.l, c.h, color=col, lw=1)
+        ax.add_patch(Rectangle((i - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6), facecolor=col, edgecolor=col))
+    top = max(max(x["high"] for x in days), max(c.h for c in seg))
+    bot = min(min(x["low"] for x in days), min(c.l for c in seg))
+    pad = (top - bot) * 0.12
+    xs = []
+    for k, x in enumerate(days):
+        cx = n + 1.5 + k * 2.6
+        xs.append(cx)
+        col = "#0a8f55" if x["close"] > x["open"] else "#c62828" if x["close"] < x["open"] else "#777"
+        ax.axvline(cx - 1.3, color="#999", ls="--", lw=0.8)
+        ax.add_patch(Rectangle((cx - 0.8, x["low"]), 1.6, x["high"] - x["low"], facecolor=col, alpha=0.08, edgecolor=col, lw=0.8, ls=":"))
+        ax.vlines(cx, x["low"], x["high"], color=col, lw=1.3)
+        ax.add_patch(Rectangle((cx - 0.3, min(x["open"], x["close"])), 0.6, max(abs(x["close"] - x["open"]), (top - bot) * 0.004),
+                               facecolor="none", edgecolor=col, lw=2))
+        ax.text(cx, top + pad * 0.55, f"{en[x['day']]} {x['date'][5:]}", ha="center", fontsize=8, fontweight="bold")
+        ax.text(cx, x["high"] + pad * 0.12, f"H {x['high']:,.0f}", ha="center", fontsize=7.5, color=col)
+        ax.text(cx, x["low"] - pad * 0.28, f"L {x['low']:,.0f}", ha="center", fontsize=7.5, color=col)
+        ax.text(cx + 0.4, x["close"], f"C {x['close']:,.0f}", fontsize=8, color=col, va="bottom", fontweight="bold")
+        if k == 0:
+            ax.text(cx - 0.45, x["open"], f"O {x['open']:,.0f}", fontsize=7, color="#555", va="center", ha="right")
+    ax.plot([n - 1] + xs, [plan["ref_price"]] + [x["close"] for x in days], color="#1565c0", lw=1.8, marker="o", ms=4)
+    ax.axvline(n - 1 + 0.0, color="#999", ls="--", lw=0.8)
+    ax.axhline(plan["ref_price"], color="#777", ls=":", lw=0.8)
+    ax.set_xlim(-1, xs[-1] + 2.2)
+    ax.set_ylim(bot - pad * 0.8, top + pad)
+    ax.set_xticks(range(0, n, 2))
+    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, 2)], fontsize=8)
+    ax.set_title(f"SPX day-by-day plan, week {plan['week']} (box = expected range, outlined body = open to close)", fontsize=10)
+    ax.grid(alpha=0.2)
+    ax.yaxis.tick_right()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def send_plan(send, plan, item, photo, bars=None):
     if plan["kind"] == "R":
         sent = photo(draw_range(plan, bars), plan_text(plan))
         if not sent:
             send(plan_text(plan))
+        photo(draw_days(plan, bars), days_text(plan))
         return
     png = draw(item, "SPX", "| orange = this week", overlay=_overlay_plan(plan))
     sent = photo(png, plan_text(plan) + "\n" + _calib(item))
@@ -759,10 +865,18 @@ def result_text(plan, r):
         trig = ("انكسر الأعلى" + (" ووصل هدفه" if r["up_ok"] else " وما وصل هدفه") if r["up"] else "") + \
                (" | " if r["up"] and r["dn"] else "") + \
                ("انكسر الأدنى" + (" ووصل هدفه" if r["dn_ok"] else " وما وصل هدفه") if r["dn"] else "")
+        dl = []
+        byday = {b.t.weekday(): b for b in r["bars"]}
+        for x in plan.get("days") or []:
+            b = byday.get(x["day"])
+            if b:
+                ok = (b.c > b.o) == (x["close"] > x["open"]) if x["side"] else abs(b.c - b.o) <= 0.5 * x["rng"]
+                dl.append(f"{AR_DAYS[x['day']]}: متوقع {x['close']:,.0f} | فعلي {b.c:,.0f} "
+                          f"(مدى متوقع {x['rng']:.0f} فعلي {b.h - b.l:.0f}) {'✅' if ok else '❌'}")
         return (f"🗓️ مقارنة الأسبوع {plan['week']} — SPX: {r['verdict']}\n"
                 f"النطاق المتوقع {plan['end_lo']:,.1f}–{plan['end_hi']:,.1f} | الإغلاق الفعلي {r['actual_close']:,.1f} "
                 f"({r['act_move']:+,.1f} نقطة)\nأعلى {r['hi']:,.1f} وأدنى {r['lo']:,.1f}\n"
-                f"المستويات: {trig or 'ما انكسر أي مستوى (تذبذب)'}")
+                f"المستويات: {trig or 'ما انكسر أي مستوى (تذبذب)'}" + ("\n" + "\n".join(dl) if dl else ""))
     fm = lambda t: fmt_time(t, 'D')
     L = [f"🗓️ مقارنة الأسبوع {plan['week']} — SPX: {r['verdict']}",
          f"المتوقع: {r['expected_end']:,.1f} ({r['exp_move']:+,.1f} نقطة) | نطاق {plan['end_lo']:,.1f}–{plan['end_hi']:,.1f}",
