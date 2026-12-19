@@ -535,7 +535,7 @@ def _slots(d):
 
 def intraday_profile(hourly):
     """من شموع الساعة: لكل يوم أسبوع، متوسط انحراف مسار اليوم عن الخط المستقيم (بنسبة المدى)،
-    وأكثر ساعة تتكرر فيها قمة اليوم وقاعه. يرجع {يوم: dict} أو {}."""
+    وأكثر ساعة تتكرر فيها قمة اليوم وقاعه (حسب اتجاه اليوم صاعد/هابط). يرجع {يوم: dict} أو {}."""
     days = {}
     for c in hourly or []:
         days.setdefault(c.t.date(), []).append(c)
@@ -552,17 +552,26 @@ def intraday_profile(hourly):
         dev = [((c.c - o) - fin * (k + 1) / 7) / rng for k, c in enumerate(cs)]
         hs = max(range(7), key=lambda k: cs[k].h)
         ls = min(range(7), key=lambda k: cs[k].l)
-        a = acc.setdefault(d.weekday(), dict(dev=[[] for _ in range(7)], hs=[], ls=[]))
+        a = acc.setdefault(d.weekday(), dict(dev=[[] for _ in range(7)], hl=[]))
         for k in range(7):
             a["dev"][k].append(dev[k])
-        a["hs"].append(hs)
-        a["ls"].append(ls)
+        a["hl"].append((1 if fin > 0 else -1, hs, ls))
     out = {}
     med = lambda v: sorted(v)[len(v) // 2]
     mode = lambda v: max(set(v), key=v.count)
     for wd, a in acc.items():
-        if len(a["hs"]) >= 12:
-            out[wd] = dict(dev=[med(x) for x in a["dev"]], hs=mode(a["hs"]), ls=mode(a["ls"]), n=len(a["hs"]))
+        if len(a["hl"]) < 12:
+            continue
+        r = dict(dev=[med(x) for x in a["dev"]], n=len(a["hl"]))
+        for sd in (1, -1):
+            sub = [x for x in a["hl"] if x[0] == sd]
+            if len(sub) < 8:
+                sub = a["hl"]
+            hs = mode([x[1] for x in sub])
+            rest = [x[2] for x in sub if x[2] != hs]
+            ls = mode(rest) if rest else (0 if hs else 6)
+            r[sd] = (hs, ls)
+        out[wd] = r
     return out
 
 
@@ -635,11 +644,11 @@ def day_plan(bars, monday, ref, sigma, hourly=None):
                 v = op + (cl - op) * (k + 1) / 7 + pr["dev"][k] * rng
                 path.append(min(max(v, lo), hi))
             path[-1] = cl
-            hs, ls = pr["hs"], pr["ls"]
+            hs, ls = pr[1 if cl >= op else -1]
             x["prof_n"] = pr["n"]
         else:                                        # بدون سجل ساعة: خط مستقيم والقمة/القاع أول وآخر اليوم
             path = [op + (cl - op) * (k + 1) / n for k in range(n)]
-            hs, ls = (0, n - 1) if side <= 0 else (n - 1, 0)
+            hs, ls = (1, 0) if cl >= op else (0, 1)
         x["path"], x["hs"], x["ls"], x["slots"] = path, hs, ls, slots
         if out:       # أمس = اليوم السابق في الخطة، مو آخر جلسة فعلية
             q = out[-1]
@@ -822,21 +831,133 @@ def _png(fig):
     return buf.getvalue()
 
 
-def draw_range(plan, bars):
-    """الأسبوع: الشموع اليومية، المسار الأساسي (نفس أرقام الرسم يوم بيوم) وبديلا كسر الأعلى والأدنى، ونطاق ±σ."""
+AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"]
+_HAS_AR = None
+
+
+def _hm(h):
+    return f"{int(h)}:{int(round((h % 1) * 60)):02d}"
+
+
+def _win(end):
+    st = end - (0.5 if end in (13.0, 16.0) else 1)
+    return f"{_hm(st)}–{_hm(end)}"
+
+
+def _fix_overlap(vals, gap):
+    ys = list(vals)
+    for i in range(1, len(ys)):
+        ys[i] = max(ys[i], ys[i - 1] + gap)
+    return ys
+
+
+def _ar_mode():
+    """كيف نكتب العربي داخل الصور: reshape (arabic_reshaper+bidi) أو raqm (Pillow) أو none."""
+    global _HAS_AR
+    if _HAS_AR is None:
+        try:
+            import arabic_reshaper  # noqa: F401
+            from bidi.algorithm import get_display  # noqa: F401
+            _HAS_AR = "reshape"
+        except Exception:
+            try:
+                from PIL import features
+                _HAS_AR = "raqm" if features.check("raqm") else "none"
+            except Exception:
+                _HAS_AR = "none"
+    return _HAS_AR
+
+
+def _is_ar(s):
+    return any("\u0600" <= ch <= "\u06FF" for ch in s)
+
+
+def T(ax, x, y, s, size=9, color="#222", ha="center", va="center", bold=False, bg=None, z=7, tr=None, edge=None):
+    """نص عربي/إنجليزي في الرسم. العربي يُشكّل ويُرتّب يمين-يسار (matplotlib لحاله ما يقدر)."""
+    kw = dict(transform=tr) if tr is not None else {}
+    if not _is_ar(s) or _ar_mode() == "none":
+        return ax.text(x, y, s, fontsize=size, color=color, ha=ha, va=va, fontweight="bold" if bold else "normal",
+                       zorder=z, bbox=dict(fc=bg, ec=edge or "none", pad=1.2) if bg else None, **kw)
+    if _ar_mode() == "reshape":
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        txt = "\n".join(get_display(arabic_reshaper.reshape(l)) for l in s.split("\n"))
+        return ax.text(x, y, txt, fontsize=size, color=color, ha=ha, va=va, fontfamily="DejaVu Sans",
+                       fontweight="bold" if bold else "normal", zorder=z,
+                       bbox=dict(fc=bg, ec=edge or "none", pad=1.2) if bg else None, **kw)
+    import numpy as np
+    from matplotlib import font_manager as fm
+    from matplotlib.offsetbox import AnnotationBbox, OffsetImage
+    from matplotlib.colors import to_rgba
+    from PIL import Image, ImageDraw, ImageFont
+    dpi = ax.figure.dpi
+    path = fm.findfont(fm.FontProperties(family="DejaVu Sans", weight="bold" if bold else "normal"))
+    font = ImageFont.truetype(path, max(int(size * dpi / 72), 8), layout_engine=ImageFont.Layout.RAQM)
+    lines = s.split("\n")
+    dr = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
+    boxes = [dr.textbbox((0, 0), l, font=font, direction="rtl" if _is_ar(l) else "ltr", language="ar" if _is_ar(l) else None)
+             for l in lines]
+    lh = int(size * dpi / 72 * 1.35)
+    w = max(b[2] for b in boxes) + 8
+    h = lh * len(lines) + 6
+    im = Image.new("RGBA", (w, h), tuple(int(v * 255) for v in to_rgba(bg))) if bg else Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    fill = tuple(int(v * 255) for v in to_rgba(color))
+    for i, l in enumerate(lines):
+        rtl = _is_ar(l)
+        bw = boxes[i][2]
+        xx = {"left": 4, "center": (w - bw) // 2, "right": w - bw - 4}[ha]
+        d.text((xx, 3 + i * lh), l, font=font, fill=fill, direction="rtl" if rtl else "ltr", language="ar" if rtl else None)
+    al = ({"left": 0.0, "center": 0.5, "right": 1.0}[ha], {"bottom": 0.0, "center": 0.5, "top": 1.0, "baseline": 0.0}[va])
+    ab = AnnotationBbox(OffsetImage(np.asarray(im), zoom=1, dpi_cor=False), (x, y), xycoords=tr if tr is not None else "data",
+                        box_alignment=al, frameon=False, pad=0, zorder=z)
+    ax.add_artist(ab)
+    return ab
+
+
+def _xlabels(ax, items, size=8, y=-0.035):
+    """أسماء تحت المحور: [(x بيانات، نص)]، بدون ticks النصية."""
+    import matplotlib.transforms as mt
+    tr = mt.blended_transform_factory(ax.transData, ax.transAxes)
+    for x, t in items:
+        T(ax, x, y, t, size=size, va="top", tr=tr)
+
+
+def _candles(ax, seg):
+    from matplotlib.patches import Rectangle
+    for i, c in enumerate(seg):
+        col = "#0a8f55" if c.c >= c.o else "#c62828"
+        ax.vlines(i, c.l, c.h, color=col, lw=1)
+        ax.add_patch(Rectangle((i - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6), facecolor=col, edgecolor=col))
+
+
+def _png(fig):
+    import io
+    import matplotlib.pyplot as plt
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=125, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _fig(w, h):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    return plt.subplots(figsize=(w, h), dpi=125)
+
+
+def draw_range(plan, bars):
+    """الأسبوع: الشموع اليومية، المسار الأساسي (نفس أرقام الرسم يوم بيوم) وبديلا كسر الأعلى والأدنى، ونطاق ±σ."""
     from matplotlib.patches import Rectangle
 
     seg = bars[-20:]
     n = len(seg)
     x0 = n - 1
-    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
     days = plan["days"]
     ref, lo, hi = plan["ref_price"], plan["end_lo"], plan["end_hi"]
     ut, ug, dt_, dg = plan["up_trigger"], plan["up_target"], plan["dn_trigger"], plan["dn_target"]
-    xs = [x0 + 1 + d["day"] for d in days]
+    xs = [x0 + 1 + 2 * d["day"] for d in days]
     m = len(days)
     k1 = max(1, round(0.4 * m))
 
@@ -844,34 +965,33 @@ def draw_range(plan, bars):
         return [ref + (trig - ref) * j / k1 if j <= k1 else trig + (tgt - trig) * (j - k1) / max(m - k1, 1)
                 for j in range(1, m + 1)]
 
-    fig, ax = plt.subplots(figsize=(10.5, 6))
+    fig, ax = _fig(10.5, 6)
     _candles(ax, seg)
-    ax.add_patch(Rectangle((x0 + 0.5, lo), 5, hi - lo, facecolor="#ef6c00", alpha=0.10, edgecolor="#ef6c00", lw=1))
+    ax.add_patch(Rectangle((x0 + 0.5, lo), 10, hi - lo, facecolor="#ef6c00", alpha=0.10, edgecolor="#ef6c00", lw=1))
     ax.axhline(ref, color="#777", ls="--", lw=0.8)
     ax.plot([x0] + xs, [ref] + alt(ut, ug), color="#0a8f55", lw=1.6, alpha=0.65, ls="-.", marker="o", ms=3)
     ax.plot([x0] + xs, [ref] + alt(dt_, dg), color="#c62828", lw=1.6, alpha=0.65, ls="-.", marker="o", ms=3)
     ax.plot([x0] + xs, [ref] + [d["close"] for d in days], color="#1565c0", lw=2.8, marker="o", ms=5, zorder=5)
-    ax.text(xs[-1], days[-1]["close"], f"  base end {days[-1]['close']:,.0f}", color="#1565c0", fontsize=8.5,
-            fontweight="bold", va="top", bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
-    items = sorted([(ug, "target up", "#0a8f55"), (hi, "+1 sigma", "#ef6c00"), (ut, "break up", "#e6a100"),
-                    (ref, "ref close", "#777"), (dt_, "break down", "#e6a100"), (lo, "-1 sigma", "#ef6c00"),
-                    (dg, "target down", "#c62828")])
-    gap = (max(c.h for c in seg) - min(c.l for c in seg)) * 0.035
+    T(ax, xs[-1] - 0.3, days[-1]["close"] + (hi - lo) * 0.04, f"نهاية المسار الأساسي {days[-1]['close']:,.0f}", size=8.5,
+      color="#1565c0", bold=True, ha="center", va="bottom", bg="white")
+    items = sorted([(ug, "هدف الصعود", "#0a8f55"), (hi, "حد النطاق الأعلى", "#ef6c00"), (ut, "كسر الأعلى", "#e6a100"),
+                    (ref, "الإغلاق المرجعي", "#777"), (dt_, "كسر الأدنى", "#e6a100"), (lo, "حد النطاق الأدنى", "#ef6c00"),
+                    (dg, "هدف الهبوط", "#c62828")])
+    gap = (hi - lo) * 0.075
     for (v, name, col), y in zip(items, _fix_overlap([v for v, _, _ in items], gap)):
-        ax.text(x0 + 5.8, y, f"{name} {v:,.0f}", color=col, fontsize=8.5, va="center",
-                bbox=dict(fc="white", ec="none", pad=0.5))
-        ax.hlines(v, x0 + 0.5, x0 + 5.5, color=col, lw=0.8, ls=":")
+        T(ax, x0 + 11.6, y, f"{name} {v:,.0f}", size=8.5, color=col, ha="left", bg="white")
+        ax.hlines(v, x0 + 0.5, x0 + 11.3, color=col, lw=0.8, ls=":")
     step = max(1, n // 6)
     first = date.fromisoformat(plan["week"])
-    lab = []
+    ax.set_xticks([])
+    labs = [(i, seg[i].t.strftime("%m/%d")) for i in range(0, n, step)]
     for i in range(5):
         dd = first + timedelta(days=i)
-        lab.append(en[i] + ("\n(closed)" if not _trading(dd) else ""))
-    ax.set_xticks(list(range(0, n, step)) + [x0 + 1 + i for i in range(5)])
-    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, step)] + lab, fontsize=8)
-    ax.set_xlim(-1, x0 + 10)
-    ax.set_title(f"SPX weekly scenario {plan['week']}: blue = base path (same as day plan), "
-                 f"green/red dash-dot = break scenarios", fontsize=10)
+        labs.append((x0 + 1 + 2 * i, AR_DAYS[i] + ("\n(مقفل)" if not _trading(dd) else "")))
+    _xlabels(ax, labs)
+    ax.set_xlim(-1, x0 + 19)
+    T(ax, 0.5, 1.02, "سيناريو الأسبوع SPX\nالأزرق: المسار الأساسي (نفسه في خطة الأيام) | الأخضر والأحمر المتقطع: سيناريوهات الكسر",
+      size=10, bold=True, tr=ax.transAxes, va="bottom")
     ax.grid(alpha=0.2)
     ax.yaxis.tick_right()
     return _png(fig)
@@ -903,17 +1023,13 @@ def days_text(plan):
 
 def draw_days(plan, bars):
     """رسم يوم بيوم: شمعة متوقعة لكل يوم تداول (الافتتاح والإغلاق والمدى)، فواصل الأيام، العطل، وخط الإغلاقات."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
     seg = bars[-12:]
     n = len(seg)
     days = plan["days"]
-    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
     monday = date.fromisoformat(plan["week"])
-    fig, ax = plt.subplots(figsize=(10.5, 6))
+    fig, ax = _fig(10.5, 6)
     _candles(ax, seg)
     top = max(max(x["high"] for x in days), max(c.h for c in seg))
     bot = min(min(x["low"] for x in days), min(c.l for c in seg))
@@ -922,11 +1038,11 @@ def draw_days(plan, bars):
     for wd in range(5):
         dd = monday + timedelta(days=wd)
         ax.axvline(col_x(wd) - 1.3, color="#999", ls="--", lw=0.8)
-        ax.text(col_x(wd), top + pad * 0.55, f"{en[wd]} {dd:%m-%d}", ha="center", fontsize=8, fontweight="bold")
+        T(ax, col_x(wd), top + pad * 0.55, f"{AR_DAYS[wd]}\n{dd:%m-%d}", size=8.5, bold=True)
         if not _trading(dd):
             ax.add_patch(Rectangle((col_x(wd) - 1.2, bot - pad * 0.8), 2.4, top - bot + pad * 1.6, facecolor="#bbb",
                                    alpha=0.25, hatch="//", edgecolor="#999"))
-            ax.text(col_x(wd), (top + bot) / 2, "MARKET\nCLOSED", ha="center", fontsize=9, color="#555")
+            T(ax, col_x(wd), (top + bot) / 2, "السوق مقفل\n(عطلة)", size=9.5, color="#555")
     xs = []
     for k, x in enumerate(days):
         cx = col_x(x["day"])
@@ -938,110 +1054,149 @@ def draw_days(plan, bars):
         ax.add_patch(Rectangle((cx - 0.3, min(x["open"], x["close"])), 0.6,
                                max(abs(x["close"] - x["open"]), (top - bot) * 0.004),
                                facecolor="none", edgecolor=col, lw=2))
-        ax.text(cx, x["high"] + pad * 0.12, f"H {x['high']:,.0f}", ha="center", fontsize=7.5, color=col)
-        ax.text(cx, x["low"] - pad * 0.3, f"L {x['low']:,.0f}", ha="center", fontsize=7.5, color=col, va="top")
-        ax.text(cx + 0.35, x["close"], f"C {x['close']:,.0f}", fontsize=8, color=col, va="top", fontweight="bold",
-                bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
+        T(ax, cx, x["high"] + pad * 0.12, f"أعلى {x['high']:,.0f}", size=8, color=col, va="bottom")
+        T(ax, cx, x["low"] - pad * 0.3, f"أدنى {x['low']:,.0f}", size=8, color=col, va="top")
+        T(ax, cx + 0.35, x["close"] - (top - bot) * 0.01, f"إغلاق {x['close']:,.0f}", size=8, color=col, bold=True,
+          ha="left", va="top", bg="white")
         if k == 0:
-            ax.text(cx - 0.45, x["open"], f"O {x['open']:,.0f}", fontsize=7, color="#555", va="center", ha="right")
+            T(ax, cx - 0.45, x["open"], f"افتتاح {x['open']:,.0f}", size=7.5, color="#555", ha="right")
     ax.plot([n - 1] + xs, [plan["ref_price"]] + [x["close"] for x in days], color="#1565c0", lw=1.8, marker="o", ms=4,
             zorder=4)
     ax.axvline(n - 1, color="#999", ls="--", lw=0.8)
     ax.axhline(plan["ref_price"], color="#777", ls=":", lw=0.8)
     ax.set_xlim(-1, col_x(4) + 1.8)
-    ax.set_ylim(bot - pad * 0.9, top + pad)
-    ax.set_xticks(range(0, n, 2))
-    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, 2)], fontsize=8)
-    ax.set_title(f"SPX day-by-day base plan, week {plan['week']} (box = expected range, outlined body = open to close)",
-                 fontsize=10)
+    ax.set_ylim(bot - pad * 0.9, top + pad * 1.3)
+    ax.set_xticks([])
+    _xlabels(ax, [(i, seg[i].t.strftime("%m/%d")) for i in range(0, n, 2)])
+    T(ax, 0.5, 1.02, f"خطة الأيام الأساسية — أسبوع {plan['week']} (المربع = المدى المتوقع، الجسم = من الافتتاح للإغلاق)",
+      size=10, bold=True, tr=ax.transAxes, va="bottom")
     ax.grid(alpha=0.2)
     ax.yaxis.tick_right()
     return _png(fig)
 
 
+def sim_5m(x):
+    """شموع 5 دقايق متوقعة ليوم: تمشي على مسار الساعة (الخطة) بتذبذب ثابت (نفس اليوم دايماً نفس الشكل)،
+    وتنسحب تدريجياً نحو القمة والقاع المتوقعين داخل ساعتيهما حتى يلمسهم المسار فعلاً. يرجع ([(o,h,l,c)], فهرس القمة، فهرس القاع)."""
+    import random
+    rnd = random.Random(x["date"])
+    pts = [x["open"]] + x["path"]
+    m = len(x["path"])
+    nb = 12 if m == 7 else 6 if False else 12
+    closes = []
+    amp = 0.04 * x["rng"]
+    for k in range(m):
+        p0, p1 = pts[k], pts[k + 1]
+        for j in range(nb):
+            f = (j + 1) / nb
+            closes.append(p1 if j == nb - 1 else p0 + (p1 - p0) * f + (rnd.random() - 0.5) * 2 * amp)
+    total = len(closes)
+    hi_i = x["hs"] * nb + nb // 2
+    lo_i = x["ls"] * nb + nb // 2
+    base = list(closes)
+    for i in range(total - 1):
+        wh = max(0.0, 1 - abs(i - hi_i) / 7)
+        wl = max(0.0, 1 - abs(i - lo_i) / 7)
+        closes[i] = base[i] + wh * (x["high"] - 0.04 * x["rng"] - base[i]) + wl * (x["low"] + 0.04 * x["rng"] - base[i])
+    closes = [min(max(c, x["low"]), x["high"]) for c in closes]
+    closes[-1] = x["close"]
+    out, prev = [], x["open"]
+    for i, c in enumerate(closes):
+        hi = max(prev, c) + rnd.random() * 0.025 * x["rng"]
+        lo = min(prev, c) - rnd.random() * 0.025 * x["rng"]
+        out.append([prev, min(hi, x["high"]), max(lo, x["low"]), c])
+        prev = c
+    out[hi_i][1] = x["high"]
+    out[lo_i][2] = x["low"]
+    return out, hi_i, lo_i
+
+
 def draw_intraday(plan, bars):
-    """مصغّرات: لكل يوم تداول مسار الساعة داخل اليوم (شموع ساعة متوقعة)، مع القمة/القاع المتوقعين والمستويات والأوردر بلوك."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    """الأيام على شموع 5 دقايق متتالية (مثل رسم القنوات): القمة والقاع المتوقعين، الأوردر بلوك، المستويات، الإغلاق."""
     from matplotlib.patches import Rectangle
 
     days = plan["days"]
-    en = ["Mon", "Tue", "Wed", "Thu", "Fri"]
-    nm = {"أعلى أمس": "Y high", "أدنى أمس": "Y low", "إغلاق أمس": "Y close", "أعلى الأسبوع الماضي": "LW high",
-          "أدنى الأسبوع الماضي": "LW low", "أعلى الشهر الماضي": "LM high", "أدنى الشهر الماضي": "LM low"}
-    fig, axes = plt.subplots(2, 3, figsize=(14, 8))
-    axes = list(axes.flat)
-    for ax, x in zip(axes, days):
-        slots = x["slots"]
-        n = len(slots)
-        pts = [x["open"]] + x["path"]
-        w = 0.08 * x["rng"]
-        for k in range(n):
-            o, c = pts[k], pts[k + 1]
-            hi_k = max(o, c) + w
-            lo_k = min(o, c) - w
-            if k == x["hs"]:
-                hi_k = x["high"]
-            if k == x["ls"]:
-                lo_k = x["low"]
+    fig, ax = _fig(17, 8.5)
+    GAP = 12
+    pos = 0
+    ymin = min(min(d["low"] for d in days), min((o["lo"] for d in days for o in d["obs"]), default=1e9))
+    ymax = max(d["high"] for d in days)
+    rngmax = max(d["rng"] for d in days)
+    ymin -= rngmax * 0.35
+    top = ymax + rngmax * 0.55
+    ax.set_ylim(ymin, top)
+    spans = []
+    for k, x in enumerate(days):
+        cs, hi_i, lo_i = sim_5m(x)
+        nbar = len(cs)
+        x_start, x_end = pos, pos + nbar
+        spans.append((x_start, x_end))
+        if k % 2 == 0:
+            ax.add_patch(Rectangle((x_start - GAP / 2, ymin), nbar + GAP, top - ymin, facecolor="#000", alpha=0.035, lw=0))
+        for i, (o, h, l, c) in enumerate(cs):
             col = "#0a8f55" if c >= o else "#c62828"
-            ax.vlines(k, lo_k, hi_k, color=col, lw=1.2)
-            ax.add_patch(Rectangle((k - 0.3, min(o, c)), 0.6, max(abs(c - o), x["rng"] * 0.01), facecolor=col, edgecolor=col))
+            ax.vlines(pos + i, l, h, color=col, lw=0.9)
+            ax.add_patch(Rectangle((pos + i - 0.35, min(o, c)), 0.7, max(abs(c - o), x["rng"] * 0.002), facecolor=col, edgecolor=col, lw=0.3))
         for ob in x["obs"]:
             colr = "#0a8f55" if ob["kind"] == "demand" else "#c62828"
-            ax.add_patch(Rectangle((-0.6, ob["lo"]), n + 0.1, ob["hi"] - ob["lo"], facecolor=colr, alpha=0.15, edgecolor=colr, lw=0.8))
-            ax.text(-0.5, ob["hi"], "Demand OB" if ob["kind"] == "demand" else "Supply OB", fontsize=7, color=colr, va="bottom")
-        seen = set()
+            ax.add_patch(Rectangle((x_start, ob["lo"]), nbar, ob["hi"] - ob["lo"], facecolor=colr, alpha=0.16, edgecolor=colr, lw=0.8))
+            T(ax, x_start + 1, ob["hi"], f"{'منطقة طلب' if ob['kind'] == 'demand' else 'منطقة عرض'} (أوردر بلوك) "
+              f"{ob['lo']:,.0f}–{ob['hi']:,.0f}", size=7.5, color=colr, ha="left", va="bottom")
+        used = []
         for name, v in x["levels"]:
-            lab = nm.get(name, name)
-            if lab in seen:
+            if any(abs(v - u) < x["rng"] * 0.06 for u in used):
                 continue
-            seen.add(lab)
-            ax.axhline(v, color="#e6a100", lw=0.8, ls=":")
-            ax.text(n - 0.45, v, f"{lab} {v:,.0f}", fontsize=7, color="#b07800", va="bottom", ha="right")
-        ax.axhline(x["open"], color="#777", ls="--", lw=0.7)
-        ax.annotate(f"H {x['high']:,.0f}\n{_win(slots[x['hs']])}", (x["hs"], x["high"]), fontsize=7.5, color="#0a6",
-                    ha="center", va="bottom", xytext=(0, 3), textcoords="offset points")
-        ax.annotate(f"L {x['low']:,.0f}\n{_win(slots[x['ls']])}", (x["ls"], x["low"]), fontsize=7.5, color="#c62828",
-                    ha="center", va="top", xytext=(0, -3), textcoords="offset points")
-        ax.text(n - 0.6, x["close"], f"C {x['close']:,.0f}", fontsize=8.5, fontweight="bold", va="center", ha="left",
-                bbox=dict(fc="white", ec="#1565c0", pad=1.2))
-        pad = x["rng"] * 0.35
-        ax.set_ylim(min(x["low"], *(o["lo"] for o in x["obs"])) - pad if x["obs"] else x["low"] - pad,
-                    x["high"] + pad)
-        ax.set_xlim(-0.7, n + 0.8)
-        ax.set_xticks(range(n))
-        ax.set_xticklabels([_hm(t - (0.5 if t in (13.0, 16.0) else 1)) for t in slots], fontsize=7)
-        ax.set_title(f"{en[x['day']]} {x['date'][5:]}  O {x['open']:,.0f}  rng {x['rng']:.0f}"
-                     + ("  (early close)" if x.get("early") else ""), fontsize=10)
-        ax.grid(alpha=0.2)
-        ax.yaxis.tick_right()
-    for ax in axes[len(days):]:
-        ax.axis("off")
-    axes[-1].text(0, 0.9, "Hourly candles = typical shape of the same weekday\n(median of last ~6 months), scaled to the plan.\n"
-                  "H/L time = most frequent hour of the high/low.\nDemand/Supply OB = last unbroken daily order block.\n"
-                  "Y = yesterday, LW = last week, LM = last month.\nOrange dotted = real levels.",
-                  fontsize=9, va="top", transform=axes[-1].transAxes)
-    fig.suptitle(f"SPX intraday path per day, week {plan['week']}", fontsize=12)
-    fig.tight_layout()
+            used.append(v)
+            ax.hlines(v, x_start, x_end, color="#e6a100", lw=0.9, ls=":")
+            T(ax, x_end - 0.5, v, f"{name} {v:,.0f}", size=7.5, color="#b07800", ha="right", va="bottom")
+        ax.hlines(x["open"], x_start, x_end, color="#777", lw=0.8, ls="--")
+        T(ax, x_start + 0.5, x["open"], f"افتتاح {x['open']:,.0f}", size=7.5, color="#555", ha="left", va="top")
+        hx, lx = x_start + hi_i, x_start + lo_i
+        ax.annotate("", xy=(hx, x["high"]), xytext=(hx, x["high"] + rngmax * 0.2),
+                    arrowprops=dict(arrowstyle="->", color="#0a8f55", lw=1.6))
+        T(ax, hx, x["high"] + rngmax * 0.21, f"أعلى {x['high']:,.0f}\n{_win(x['slots'][x['hs']])}", size=8, color="#0a7a48",
+          bold=True, va="bottom", bg="white")
+        ax.annotate("", xy=(lx, x["low"]), xytext=(lx, x["low"] - rngmax * 0.2),
+                    arrowprops=dict(arrowstyle="->", color="#c62828", lw=1.6))
+        T(ax, lx, x["low"] - rngmax * 0.21, f"أدنى {x['low']:,.0f}\n{_win(x['slots'][x['ls']])}", size=8, color="#c62828",
+          bold=True, va="top", bg="white")
+        T(ax, x_end + 0.3, x["close"], f"إغلاق\n{x['close']:,.0f}", size=8.5, bold=True, color="#1565c0", ha="left", bg="white",
+          edge="#1565c0")
+        T(ax, (x_start + x_end) / 2, top - rngmax * 0.08,
+          f"{AR_DAYS[x['day']]} {x['date'][5:]}" + ("  (إغلاق مبكر)" if x.get("early") else "") +
+          f"\nالمدى المتوقع {x['rng']:.0f} نقطة", size=10.5, bold=True, va="top")
+        pos = x_end + GAP
+    ax.set_xlim(-GAP / 2, pos - GAP / 2)
+    ax.set_xticks([])
+    labs = []
+    for (xs_, xe_), x in zip(spans, days):
+        nb = xe_ - xs_
+        per = nb / len(x["slots"])
+        for k in range(len(x["slots"])):
+            st = x["slots"][k] - (0.5 if x["slots"][k] in (13.0, 16.0) else 1)
+            labs.append((xs_ + k * per, _hm(st)))
+    _xlabels(ax, labs, size=7)
+    T(ax, 0.5, 1.02, f"أيام الأسبوع على شموع 5 دقايق (توقع بالشكل المعتاد لكل يوم) — SPX أسبوع {plan['week']} — توقيت نيويورك",
+      size=11, bold=True, tr=ax.transAxes, va="bottom")
+    ax.grid(alpha=0.15)
+    ax.yaxis.tick_right()
     return _png(fig)
 
 
 def intraday_text(plan):
-    L = ["🔎 داخل كل يوم (أوقات نيويورك، وبتوقيتك أقل بساعة)"]
+    L = ["🔎 داخل كل يوم (توقيت نيويورك، وبتوقيتك أقل بساعة). الجلسة تبدأ 9:30 وكل ساعة تداول تنتهي عند :30"]
     for x in plan.get("days") or []:
         sl = x["slots"]
         t = f"{AR_DAYS[x['day']]}: الأعلى ~{x['high']:,.0f} غالباً بين {_win(sl[x['hs']])}، " \
-            f"والأدنى ~{x['low']:,.0f} بين {_win(sl[x['ls']])}، والإغلاق {x['close']:,.0f}"
+            f"والأدنى ~{x['low']:,.0f} غالباً بين {_win(sl[x['ls']])}، والإغلاق {x['close']:,.0f}"
         for ob in x.get("obs") or []:
             t += f" | {'أوردر بلوك طلب' if ob['kind'] == 'demand' else 'أوردر بلوك عرض'} {ob['lo']:,.0f}–{ob['hi']:,.0f}"
         lv = [f"{n} {v:,.0f}" for n, v in (x.get("levels") or [])][:3]
         if lv:
             t += " | مستويات: " + "، ".join(lv)
         L.append(t)
-    L.append("الشموع الساعية شكلها المعتاد لنفس اليوم (وسيط آخر 6 أشهر) مضبوط على أرقام الخطة، "
-             "فهي تقدير مو مسار مضمون.")
+    L.append("الشموع هنا تقدير بالشكل المعتاد لنفس اليوم من الأسبوع (وسيط آخر 6 أشهر على شموع الساعة) مضبوط على أرقام "
+             "الخطة، والأوقات بدقة ساعة تداول، فهي تقدير مو مسار مضمون.")
     return "\n".join(L)
 
 
