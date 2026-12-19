@@ -675,9 +675,12 @@ def send_week(api, chat=None, send=None):
     import waves_plan
     from datetime import datetime as _dt
     now = _dt.now(waves_plan.NY)
-    plan, item = waves_plan.build_plan(api, now)
-    if not item:
-        return send("🗓️ ما فيه عد موجي واضح على الشموع اليومية الحين.", chat) if send else None
+    plan, item, bars = waves_plan.build_plan(api, now)
+    if plan["status"] != "ok":
+        return send("🗓️ ما وصلت بيانات يومية كافية الحين.", chat) if send else None
+    if plan["kind"] == "R":
+        sent = send_photo(waves_plan.draw_range(plan, bars), waves_plan.plan_text(plan), chat)
+        return
     png = waves_plan.draw(item, "SPX", "| orange = this week", overlay=waves_plan._overlay_plan(plan))
     sent = send_photo(png, waves_plan.plan_text(plan) + "\n" + waves_plan._calib(item), chat)
     if sent and send:

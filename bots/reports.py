@@ -169,23 +169,54 @@ def _pivots(cs, k=2):
 
 
 def _candle(prev, c):
+    """تعريف الشموع الخمس: مطرقة، شهاب، دوجي طويل الأرجل، ابتلاع شرائي/بيعي."""
     rng = c.h - c.l
     if rng <= 0:
         return "بدون حركة"
     body = abs(c.c - c.o)
     up, low = c.h - max(c.o, c.c), min(c.o, c.c) - c.l
     if body <= 0.1 * rng:
+        if up >= 0.3 * rng and low >= 0.3 * rng:
+            return "دوجي طويل الأرجل (تردد وصراع، يحتاج شمعة تأكيد)"
         return "دوجي (تردد)"
     if c.c > c.o and prev.c < prev.o and c.c >= prev.o and c.o <= prev.c:
-        return "ابتلاع صاعد"
+        return "ابتلاع شرائي (تحول زخم صاعد)"
     if c.c < c.o and prev.c > prev.o and c.c <= prev.o and c.o >= prev.c:
-        return "ابتلاع هابط"
+        return "ابتلاع بيعي (سيطرة بائعين)"
+    if low >= 2 * body and low >= 0.55 * rng and up <= 0.25 * rng:
+        return "مطرقة / ذيل سفلي طويل (رفض الأسعار الدنيا)"
+    if up >= 2 * body and up >= 0.55 * rng and low <= 0.25 * rng:
+        return "شهاب ساقط / ذيل علوي طويل (رفض القمم)"
     if low >= 0.55 * rng:
         return "ذيل سفلي طويل (رفض الهبوط)"
     if up >= 0.55 * rng:
         return "ذيل علوي طويل (رفض الصعود)"
     color = "خضراء" if c.c > c.o else "حمراء"
     return f"{color} قوية" if body >= 0.6 * rng else f"{color} عادية"
+
+
+def _context(cs, highs, lows, a, tf_note=""):
+    """فلترة سياقية: الشمعة ما تعتبر إشارة إلا عند مستوى (قمة/قاع سابق ضمن نصف متوسط الحركة).
+    وتسلسل المصيدة: حمراء ← خضراء صغيرة بذيل سفلي طويل داخل المستوى ← حمراء صغيرة."""
+    if len(cs) < 4:
+        return "", ""
+    c = cs[-1]
+    near_low = any(abs(c.l - v) <= 0.5 * a or abs(c.c - v) <= 0.5 * a for v in lows[-4:])
+    near_high = any(abs(c.h - v) <= 0.5 * a or abs(c.c - v) <= 0.5 * a for v in highs[-4:])
+    ctx = ("عند قاع سابق" if near_low else "") + (" و" if near_low and near_high else "") + \
+          ("عند قمة سابقة" if near_high else "")
+    trap = ""
+    c1, c2, c3 = cs[-3], cs[-2], cs[-1]
+    r1, r2, r3 = (x.h - x.l for x in (c1, c2, c3))
+    if r1 > 0 and r2 > 0 and r3 > 0 and c1.c < c1.o and c2.c > c2.o and c3.c < c3.o:
+        lw2 = min(c2.o, c2.c) - c2.l
+        small2 = abs(c2.c - c2.o) <= 0.4 * r2
+        small3 = abs(c3.c - c3.o) <= 0.5 * abs(c1.c - c1.o)
+        lvl = any(abs(c2.l - v) <= 0.5 * a for v in lows[-4:])
+        if small2 and lw2 >= 0.5 * r2 and small3 and lvl:
+            trap = ("⚠️ تسلسل مصيدة/كسر وهمي: حمراء ثم خضراء صغيرة بذيل سفلي طويل داخل المستوى ثم حمراء صغيرة. "
+                    "المستوى تحت اختبار حرج، مو انطلاق مضمون، لا تطارد الارتداد.")
+    return ctx, trap
 
 
 def _levels(cs, price, a):
@@ -231,9 +262,10 @@ def analyze(cs, price):
              + (1 if rsi > 55 else -1 if rsi < 45 else 0))
     direction = 1 if score >= 2 else -1 if score <= -2 else 0
     ups, downs = _levels(cs, price, a)
+    ctx, trap = _context(cs, highs, lows, a)
     return {"dir": direction, "score": score, "atr": a, "fast": fast, "slow": slow, "rsi": rsi,
             "structure": struct_text, "break": brk, "candle": _candle(cs[-2], cs[-1]),
-            "ups": ups, "downs": downs}
+            "ctx": ctx, "trap": trap, "ups": ups, "downs": downs}
 
 
 def read(api, ns, frame):
@@ -267,7 +299,9 @@ def frame_text(api, ns, frame):
             f"متوسط 20: السعر {'فوقه' if ns.price > r['fast'] else 'تحته'} ({r['fast']:,.1f}) | "
             f"متوسط 50: {r['slow']:,.1f}",
             f"RSI: {r['rsi']:.0f}" + (" (متشبع شراء)" if r["rsi"] >= 70 else " (متشبع بيع)" if r["rsi"] <= 30 else ""),
-            f"آخر شمعة (قد تكون ما أغلقت): {r['candle']}",
+            f"آخر شمعة (قد تكون ما أغلقت): {r['candle']}" + (f" — {r['ctx']}" if r.get("ctx") else
+                                                           " — بدون مستوى قريب، لا تعتمدها وحدها"),
+            *([r["trap"]] if r.get("trap") else []),
             f"متوسط حركة الشمعة: {r['atr']:,.1f} نقطة", "",
             f"مقاومة: {u1:,.1f} ثم {u2:,.1f}",
             f"دعم: {d1:,.1f} ثم {d2:,.1f}", ""]
