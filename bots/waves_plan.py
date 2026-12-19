@@ -639,39 +639,51 @@ def _overlay_plan(plan):
 
 
 def draw_range(plan, bars):
-    """سيناريو النطاق: شموع يومية، نطاق ±σ للأسبوع الجاي، مستويات الكسر والأهداف."""
+    """سيناريو الأسبوع: شموع يومية + ثلاثة مسارات يوم بيوم (صعود، تذبذب، هبوط) داخل نطاق ±σ."""
     import io
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
-    seg = bars[-40:]
+    seg = bars[-30:]
     n = len(seg)
-    E = plan["E"]
-    fig, ax = plt.subplots(figsize=(10.5, 5.8))
+    monday = date.fromisoformat(plan["week"])
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    x0 = n - 1                                    # آخر شمعة (المرجع)
+    xs = [x0 + 1 + i for i in range(5)]           # الأيام الخمسة القادمة
+    ref, lo, hi = plan["ref_price"], plan["end_lo"], plan["end_hi"]
+    ut, ug, dt_, dg = plan["up_trigger"], plan["up_target"], plan["dn_trigger"], plan["dn_target"]
+    fig, ax = plt.subplots(figsize=(10.5, 6))
     for i, c in enumerate(seg):
         col = "#0a8f55" if c.c >= c.o else "#c62828"
         ax.vlines(i, c.l, c.h, color=col, lw=1)
         ax.add_patch(Rectangle((i - 0.32, min(c.o, c.c)), 0.64, max(abs(c.c - c.o), 1e-6), facecolor=col, edgecolor=col))
-    ax.add_patch(Rectangle((n - 1, plan["end_lo"]), E, plan["end_hi"] - plan["end_lo"], facecolor="#ef6c00", alpha=0.12,
-                           edgecolor="#ef6c00", lw=1))
-    ax.axhline(plan["ref_price"], color="#777", ls="--", lw=0.8)
-    for val, col, name in ((plan["up_trigger"], "#e6a100", "break up"), (plan["up_target"], "#0a8f55", "target up"),
-                           (plan["dn_trigger"], "#e6a100", "break down"), (plan["dn_target"], "#c62828", "target down"),
-                           (plan["end_hi"], "#ef6c00", "+1 sigma"), (plan["end_lo"], "#ef6c00", "-1 sigma")):
-        ax.hlines(val, n - 8, n - 1 + E, color=col, lw=1.2, ls=":")
-        ax.text(n - 1 + E + 0.2, val, f"{name} {val:,.0f}", color=col, fontsize=8.5, va="center")
-    ax.annotate("", xy=(n - 1 + E * 0.6, plan["up_target"]), xytext=(n - 1 + E * 0.25, plan["up_trigger"]),
-                arrowprops=dict(arrowstyle="->", color="#0a8f55", lw=2))
-    ax.annotate("", xy=(n - 1 + E * 0.6, plan["dn_target"]), xytext=(n - 1 + E * 0.25, plan["dn_trigger"]),
-                arrowprops=dict(arrowstyle="->", color="#c62828", lw=2))
-    step = max(1, n // 7)
-    ax.set_xticks(range(0, n, step))
-    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, step)], fontsize=8)
-    ax.set_xlim(-1, n - 1 + E + 6)
-    ax.set_title(f"SPX weekly scenario {plan['week']}  orange = expected range (+-1 sigma), arrows = break scenarios",
-                 fontsize=10)
+    ax.add_patch(Rectangle((x0 + 0.5, lo), 5, hi - lo, facecolor="#ef6c00", alpha=0.10, edgecolor="#ef6c00", lw=1))
+    ax.axhline(ref, color="#777", ls="--", lw=0.8)
+    up = [ref, ref + (ut - ref) * 0.6, ut, (ut + ug) / 2, ug]
+    dn = [ref, ref + (dt_ - ref) * 0.5, dt_, (dt_ + dg) / 2, dg]
+    mid = [ref + (hi - ref) * 0.35, ref - (ref - lo) * 0.3, ref + (hi - ref) * 0.2, ref - (ref - lo) * 0.15, ref]
+    ax.plot([x0] + xs, up + [ug], color="#0a8f55", lw=2.2, marker="o", ms=4)
+    ax.plot([x0] + xs, dn + [dg], color="#c62828", lw=2.2, marker="o", ms=4)
+    ax.plot([x0] + xs, [ref] + mid, color="#555", lw=1.6, ls="--", marker="o", ms=3)
+    # أسماء المستويات بدون تداخل
+    items = sorted([(ug, "target up", "#0a8f55"), (hi, "+1 sigma", "#ef6c00"), (ut, "break up", "#e6a100"),
+                    (ref, "ref close", "#777"), (dt_, "break down", "#e6a100"), (lo, "-1 sigma", "#ef6c00"),
+                    (dg, "target down", "#c62828")])
+    gap = (max(c.h for c in seg) - min(c.l for c in seg)) * 0.035
+    ys = [v for v, _, _ in items]
+    for i in range(1, len(ys)):
+        ys[i] = max(ys[i], ys[i - 1] + gap)
+    for (v, name, col), y in zip(items, ys):
+        ax.text(x0 + 5.8, y, f"{name} {v:,.0f}", color=col, fontsize=8.5, va="center")
+        ax.hlines(v, x0 + 0.5, x0 + 5.5, color=col, lw=0.8, ls=":")
+    ax.set_xticks(list(range(0, n, max(1, n // 6))) + xs)
+    ax.set_xticklabels([seg[i].t.strftime("%m/%d") for i in range(0, n, max(1, n // 6))] +
+                       [days[i] for i in range(5)], fontsize=8)
+    ax.set_xlim(-1, x0 + 10)
+    ax.set_title(f"SPX weekly scenario {plan['week']}: green = up break, red = down break, "
+                 f"dashed = chop inside range", fontsize=10)
     ax.grid(alpha=0.2)
     ax.yaxis.tick_right()
     buf = io.BytesIO()
