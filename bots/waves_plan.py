@@ -22,6 +22,7 @@ SOURCES = {
     3: "MetaTrader 5 Help, Elliott Wave Theory: metatrader5.com/en/terminal/help/objects/elliott/elliott_theory",
     4: "BabyPips, The 3 cardinal rules and some guidelines: babypips.com/learn/forex/the-3-cardinal-rules-and-some-guidelines",
     5: "LuxAlgo Library, Fib Wave Relationships: luxalgo.com/library/concept/fib-wave-relationships",
+    7: "باكتست البوت على بيانات حقيقية: stats/waves_projection_backtest.md",
     6: "TradingView, A Comprehensive Guide to Elliott Wave Rules and Guidelines (الزمن): tradingview.com/chart/BTCUSD/xepjxoEQ",
 }
 TIME_BASIS = {
@@ -133,6 +134,42 @@ def near_levels(levels, lo, hi, tol):
     return [(n, p) for n, p in levels if lo - tol <= p <= hi + tol]
 
 
+# ───────────────────────── المعايرة من الباكتست ─────────────────────────
+_CAL = {"data": None, "mtime": None}
+
+
+def set_cal(ratios):
+    """للباكتست: يفرض نسب معايرة معينة (أو None لإلغائها)."""
+    _CAL["data"], _CAL["mtime"] = ratios, "forced"
+
+
+def cal(kind):
+    """النسب التاريخية لنهاية الموجة التالية: dict(n, r=[ربع، وسيط، ثلاثة أرباع], t=[...]) أو None."""
+    if _CAL["mtime"] == "forced":
+        return (_CAL["data"] or {}).get(kind)
+    path = os.path.join(STATS_DIR, "waves_projection_backtest.json")
+    try:
+        m = os.path.getmtime(path)
+        if _CAL["mtime"] != m:
+            with open(path, encoding="utf-8") as fh:
+                _CAL["data"], _CAL["mtime"] = json.load(fh).get("ratios"), m
+    except (OSError, ValueError):
+        _CAL["data"], _CAL["mtime"] = None, None
+    row = (_CAL["data"] or {}).get(kind)
+    return row if row and row.get("n", 0) >= 40 else None
+
+
+def _ratios(kind, book_r, book_t):
+    """يرجع (نسب السعر [أدنى، رئيسي، أعلى]، نسب الوقت، نص السبب) من التاريخ إذا موجود وإلا من الكتب."""
+    c = cal(kind)
+    if not c:
+        return None
+    r, t = c["r"], c["t"]
+    why = (f"التاريخ ({c['n']} حالة): الوسيط {r[1]:.2f}× (ربعي 25-75%: {r[0]:.2f}-{r[2]:.2f}) "
+           f"| المرجع النظري {book_r}")
+    return r, t, why
+
+
 # ───────────────────────── الإسقاط ─────────────────────────
 def _pt(name, x, lo, hi, basis, src, i0, dur, dlo, dhi, group="main"):
     """نقطة متوقعة. x/lo/hi بالإشارة الموحدة (الصعود موجب). الوقت بعدد الشموع من i0."""
@@ -168,8 +205,14 @@ def project(item):
     if kind == "W3":
         w1, d1, d2 = x[1] - x[0], max(ii[1] - ii[0], 1), max(ii[2] - ii[1], 1)
         p3 = x[2] + 1.618 * w1
-        pts.append(_pt("3", p3, x[2] + 1.618 * w1, x[2] + 2.618 * w1, "1.618 من الموجة 1 (حتى 2.618)", "1,2,3",
-                       ii[2], 1.618 * d1, d1, 2.618 * d1))
+        emp = _ratios("W3", "1.618× الموجة 1 [1,2,3]", None)
+        if emp:
+            (rl, rm, rh), (tl, tm, th), why = emp
+            p3 = x[2] + rm * w1
+            pts.append(_pt("3", p3, x[2] + rl * w1, x[2] + rh * w1, why, "7", ii[2], tm * d1, tl * d1, th * d1))
+        else:
+            pts.append(_pt("3", p3, x[2] + 1.618 * w1, x[2] + 2.618 * w1, "1.618 من الموجة 1 (حتى 2.618)", "1,2,3",
+                           ii[2], 1.618 * d1, d1, 2.618 * d1))
         w3 = p3 - x[2]
         p4 = max(p3 - 0.382 * w3, x[1])
         pts.append(_pt("4", p4, max(p3 - 0.5 * w3, x[1]), p3 - 0.236 * w3,
@@ -183,16 +226,29 @@ def project(item):
     elif kind == "W5":
         w1, d1 = x[1] - x[0], max(ii[1] - ii[0], 1)
         p5 = x[4] + 0.618 * (x[3] - x[0])
-        pts.append(_pt("5", p5, x[4] + 0.382 * (x[3] - x[0]), x[4] + max(0.618 * (x[3] - x[0]), w1),
-                       "61.8% من (بداية 1 إلى نهاية 3)، أو تساوي الموجة 1", "1,2,5",
-                       ii[4], d1, 0.618 * d1, 1.618 * d1))
+        emp = _ratios("W5", "0.618× (0→3) [1,2,5]", None)
+        if emp:
+            (rl, rm, rh), (tl, tm, th), why = emp
+            net = x[3] - x[0]
+            p5 = x[4] + rm * net
+            pts.append(_pt("5", p5, x[4] + rl * net, x[4] + rh * net, why, "7", ii[4], tm * d1, tl * d1, th * d1))
+        else:
+            pts.append(_pt("5", p5, x[4] + 0.382 * (x[3] - x[0]), x[4] + max(0.618 * (x[3] - x[0]), w1),
+                           "61.8% من (بداية 1 إلى نهاية 3)، أو تساوي الموجة 1", "1,2,5",
+                           ii[4], d1, 0.618 * d1, 1.618 * d1))
         pts += _abc(x[0], x[4], p5, pts[0]["i"], max(pts[0]["i"] - ii[4], 1))
     else:
         a = x[5] - x[6]
         dA = max(ii[6] - ii[5], 1)
         c = x[7] - 1.618 * a
-        pts.append(_pt("C", c, x[7] - 1.618 * a, x[7] - 1.0 * a, "1.618 من A (1.0-1.618) من نهاية B", "3,5",
-                       ii[7], dA, 0.618 * dA, 1.618 * dA))
+        emp = _ratios("C", "1.618× A [3,5]", None)
+        if emp:
+            (rl, rm, rh), (tl, tm, th), why = emp
+            c = x[7] - rm * a
+            pts.append(_pt("C", c, x[7] - rl * a, x[7] - rh * a, why, "7", ii[7], tm * dA, tl * dA, th * dA))
+        else:
+            pts.append(_pt("C", c, x[7] - 1.618 * a, x[7] - 1.0 * a, "1.618 من A (1.0-1.618) من نهاية B", "3,5",
+                           ii[7], dA, 0.618 * dA, 1.618 * dA))
     for p in pts:
         p["price"] = s * p["x"]
         p["plo"], p["phi"] = min(s * p["lo"], s * p["hi"]), max(s * p["lo"], s * p["hi"])
@@ -238,7 +294,7 @@ def lines(item, symbol):
         lv = " | عند " + "، ".join(f"{n} {v:,.1f}" for n, v in p["levels"]) if p["levels"] else ""
         tag = "تصحيح " if p["group"] == "abc" else ""
         out.append(f"• {tag}{p['name']}: {p['price']:,.1f} (نطاق {p['plo']:,.1f}–{p['phi']:,.1f}) — {when}{span}\n"
-                   f"  السعر: {p['basis']} [{p['src']}]\n  {TIME_BASIS.get((p['group'], p['name']), '')}{lv}")
+                   f"  السعر: {p['basis']} [{p['src']}]\n  {'الزمن من التاريخ (نفس الإحصاء)' if p['src'] == '7' else TIME_BASIS.get((p['group'], p['name']), '')}{lv}")
     return out, known, pts
 
 
@@ -247,7 +303,7 @@ def details(item, symbol):
     base = "الإبطال: إغلاق " + ("تحت" if item["side"] > 0 else "فوق") + f" {item['stop']:,.1f}"
     return ("📐 تفاصيل الحساب (تقديرات من نسب فيبوناتشي، مو أكيدة):\n" + "\n".join(L) + "\n" + base +
             _calib(item) + "\nالمصادر: [1] Frost & Prechter  [2] eSignal manual ch.10  [3] MetaTrader5 Elliott  "
-                           "[4] BabyPips  [5] LuxAlgo  [6] TradingView guide. الأوقات بتوقيت نيويورك.")
+                           "[4] BabyPips  [5] LuxAlgo  [6] TradingView guide  [7] باكتست البوت. الأوقات بتوقيت نيويورك.")
 
 
 # ───────────────────────── الرسم ─────────────────────────
