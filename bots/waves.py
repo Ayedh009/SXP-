@@ -372,6 +372,34 @@ def fetch(api, symbol, rng="1mo", ttl=300):
     return bars
 
 
+_BASIS = {"v": None}
+
+
+def bars_for(api, symbol, ttl=300):
+    """شموع الرمز. ES يتحول لمعيار SPX (نطرح الأساس = ES − SPX عند آخر شمعة مشتركة) لأنه يتداول SPX."""
+    import waves_plan
+    bars = fetch(api, SYMBOLS[symbol], ttl=ttl)
+    if symbol != "ES" or not bars:
+        waves_plan.BASIS["v"] = _BASIS["v"] = None
+        return bars
+    spx = fetch(api, SYMBOLS["SPX"], ttl=ttl)
+    basis = None
+    if spx:
+        last = spx[-1]
+        match = next((b for b in reversed(bars) if b.t == last.t), None)
+        if match is not None and abs(match.c - last.c) < 200:
+            basis = match.c - last.c
+    waves_plan.BASIS["v"] = _BASIS["v"] = basis
+    if basis is None:
+        return bars
+    return [SimpleNamespace(t=b.t, o=b.o - basis, h=b.h - basis, l=b.l - basis, c=b.c - basis) for b in bars]
+
+
+def label(symbol):
+    b = _BASIS["v"]
+    return f"SPX (محسوب من ES، الأساس {b:+.1f})" if symbol == "ES" and b is not None else symbol
+
+
 def which(ns):
     return "ES" if getattr(ns, "night", None) else "SPX"
 
@@ -422,7 +450,7 @@ def send_charts(api, ns, chat=None, send=None):
     if not ns:
         return
     symbol = which(ns)
-    bars = fetch(api, SYMBOLS[symbol])
+    bars = bars_for(api, symbol)
     _, armed = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
     for a in armed:
         try:
@@ -468,14 +496,14 @@ def _side(t):
 
 def _msg_armed(symbol, a):
     way = "فوق" if a["side"] > 0 else "تحت"
-    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+    return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"👀 نموذج {KINDS[a['kind']]} جاهز على {LABEL_FRAME[a['frame']]}\n"
             f"ينتظر إغلاق شمعة {way} {a['level']:,.1f}\n"
             f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}")
 
 
 def _msg_entry(symbol, tr):
-    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+    return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"{_side(tr['side'])} — {KINDS[tr['kind']]} — {LABEL_FRAME[tr['frame']]}\n"
             f"الدخول {tr['entry']:,.1f} | الوقف {tr['stop']:,.1f} | الهدف {tr['target']:,.1f}\n"
             f"عائد/مخاطرة {tr['rr']:.1f} | جودة {tr['quality']}")
@@ -483,7 +511,7 @@ def _msg_entry(symbol, tr):
 
 def _msg_exit(symbol, row):
     won = float(row["R"]) > 0
-    return (f"〰️ موجات إليوت (تجريبي) — {symbol}\n"
+    return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"{'✅ ربحت' if won else '❌ خسرت'} {row['side']} {KINDS[row['kind']]}: "
             f"{row['reason']} عند {float(row['exit']):,.1f}\n"
             f"{float(row['pts']):+.1f} نقطة ({float(row['R']):+.2f}R) بعد {row['bars']} شمعة")
@@ -549,7 +577,7 @@ def tick(api, ns, send=None):
         return
     _LAST["t"] = time.time()
     symbol = which(ns)
-    bars = fetch(api, SYMBOLS[symbol], ttl=INTERVAL - 30)
+    bars = bars_for(api, symbol, ttl=INTERVAL - 30)
     with LOCK:
         start = _start(symbol, ns.now)
         known = {r["key"] for r in _read(symbol)}
@@ -665,7 +693,7 @@ def answer(api, ns, cmd):
     if not ns:
         return "⏸️ ما فيه بيانات الحين، أعد المحاولة بعد دقيقة."
     symbol = which(ns)
-    bars = fetch(api, SYMBOLS[symbol])
+    bars = bars_for(api, symbol)
     _, armed = run_all(bars, symbol, LIVE_FRAMES, ns.now, intraday=symbol == "SPX")
     L = ["〰️ موجات إليوت (تجربة، بدون إشارات)"]
     for frame in LIVE_FRAMES:

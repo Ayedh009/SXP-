@@ -39,6 +39,7 @@ HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 
             date(2027, 5, 31), date(2027, 6, 18), date(2027, 7, 5), date(2027, 9, 6), date(2027, 11, 25),
             date(2027, 12, 24)}
 FR_FRAME = {5: "5د", 15: "ربع ساعة", 60: "ساعة", "D": "يومي"}
+BASIS = {"v": None}
 EN_FRAME = {5: "5m", 15: "15m", 60: "1H", "D": "Daily"}
 
 
@@ -338,7 +339,9 @@ def details(item, symbol):
     note = ("\nملاحظة: النقطة الأولى فقط معايرة من التاريخ، وما بعدها مرجع نظري ما انقاس."
             if pts and pts[0]["src"] == "7" else "")
     base = "الإبطال: إغلاق " + ("تحت" if item["side"] > 0 else "فوق") + f" {item['stop']:,.1f}"
-    return ("📐 تفاصيل الحساب (تقديرات، مو أكيدة):\n" + "\n".join(L) + "\n" + base + note +
+    sp = (f"الأسعار بمعيار SPX (محسوبة من ES بعد طرح الأساس {BASIS['v']:+.1f})\n"
+          if symbol == "ES" and BASIS["v"] is not None else "")
+    return ("📐 تفاصيل الحساب (تقديرات، مو أكيدة):\n" + sp + "\n".join(L) + "\n" + base + note +
             _calib(item) + "\nالمصادر: [1] Frost & Prechter  [2] eSignal manual ch.10  [3] MetaTrader5 Elliott  "
                            "[4] BabyPips  [5] LuxAlgo  [6] TradingView guide  [7] باكتست البوت. الأوقات بتوقيت نيويورك.")
 
@@ -420,7 +423,8 @@ def draw(item, symbol, title_extra="", overlay=None):
     ax.set_xlim(-1, right)
     y0, y1 = ax.get_ylim()
     ax.set_ylim(y0 - 0.04 * (y1 - y0), y1 + 0.10 * (y1 - y0))
-    ax.set_title(f"{symbol} {EN_FRAME[frame]} - Elliott {item['kind']}   solid = done, dashed = projected, "
+    shown = f"SPX (from ES, basis {BASIS['v']:+.1f})" if symbol == "ES" and BASIS["v"] is not None else symbol
+    ax.set_title(f"{shown} {EN_FRAME[frame]} - Elliott {item['kind']}   solid = done, dashed = projected, "
                  f"boxes = price/time range {title_extra}", fontsize=9.5)
     ax.grid(alpha=0.18)
     ax.yaxis.tick_right()
