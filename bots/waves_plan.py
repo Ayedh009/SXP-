@@ -525,6 +525,7 @@ def _ema(vals, n):
     return e
 
 
+LIVE = {"price": None}      # سعر الليل الحي (SPX تقريباً من العقود) لو متوفر
 EARLY = {date(2026, 11, 27), date(2026, 12, 24), date(2027, 11, 26)}      # إغلاق مبكر 1:00 م
 
 
@@ -621,11 +622,24 @@ def day_plan(bars, monday, ref, sigma, hourly=None):
     prof = intraday_profile(hourly)
     obs = order_blocks(bars, ref)
     lv = real_levels(bars)
+    gaps = {}
+    for i_ in range(1, len(rec)):
+        gaps.setdefault(rec[i_].t.weekday(), []).append(abs(rec[i_].o - rec[i_ - 1].c))
+    med_gap = {w: sorted(v)[len(v) // 2] for w, v in gaps.items() if len(v) >= 10}
     out, op = [], ref
+    today = datetime.now(NY).date()
     for i in range(5):
         d = monday + timedelta(days=i)
         if not _trading(d):
             continue
+        # افتتاح اليوم المتوقع: إغلاق أمس + فجوة الليل. الفجوة = وسيط فجوة نفس اليوم × قوة الاتجاه (بنفس ميله)
+        # وأول يوم: لو فيه سعر ليل حي (عقود SPX) نستخدمه مباشرة لأنه أدق من أي تقدير.
+        gap = side * force * 0.5 * med_gap.get(i, 0.0)
+        src = "gap"
+        if not out and LIVE.get("price") and d > today and abs(LIVE["price"] - op) <= 1.5 * sigma:
+            gap, src = LIVE["price"] - op, "live"
+        prev_close = op
+        op = op + gap
         rs = sorted(b.h - b.l for b in rec if b.t.weekday() == i)
         rng = rs[len(rs) // 2] if rs else sigma / 2.2
         if d in EARLY:
@@ -634,7 +648,7 @@ def day_plan(bars, monday, ref, sigma, hourly=None):
         extra = max(rng - abs(cl - op), 0) / 2
         hi, lo = max(op, cl) + extra, min(op, cl) - extra
         x = dict(day=i, date=d.isoformat(), open=op, close=cl, high=hi, low=lo, rng=rng, side=side,
-                 early=d in EARLY)
+                 early=d in EARLY, gap=gap, prev_close=prev_close, open_src=src)
         pr = prof.get(i)
         slots = _slots(d)
         n = len(slots)
@@ -1005,7 +1019,7 @@ def days_text(plan):
     L = ["📅 خطة الأسبوع يوم بيوم — SPX (المسار الأساسي، الخط الأزرق في رسمة الأسبوع)"]
     for x in d:
         L.append(f"{AR_DAYS[x['day']]} {x['date'][5:]}{' (إغلاق مبكر 1:00)' if x.get('early') else ''}: {way[x['side']]} | "
-                 f"يفتح {x['open']:,.1f} | الأعلى {x['high']:,.1f} والأدنى {x['low']:,.1f} | الإغلاق {x['close']:,.1f}")
+                 f"يفتح {x['open']:,.1f} ({x.get('gap', 0):+.0f} عن إغلاق أمس{'، من سعر الليل الحي' if x.get('open_src') == 'live' else ''}) | الأعلى {x['high']:,.1f} والأدنى {x['low']:,.1f} | الإغلاق {x['close']:,.1f}")
     closed = [AR_DAYS[i] for i in range(5) if not _trading(date.fromisoformat(plan["week"]) + timedelta(days=i))]
     if closed:
         L.append("🚫 السوق مقفل: " + "، ".join(closed) + " (عطلة)")
@@ -1126,7 +1140,24 @@ def draw_intraday(plan, bars):
     top = ymax + rngmax * 0.55
     ax.set_ylim(ymin, top)
     spans = []
-    for k, x in enumerate(days):
+    monday = date.fromisoformat(plan["week"])
+    byday = {d["day"]: d for d in days}
+    seq = []
+    for wd in range(5):
+        if wd in byday:
+            seq.append(byday[wd])
+        elif not _trading(monday + timedelta(days=wd)):
+            seq.append({"closed": wd})
+    for k, x in enumerate(seq):
+        if "closed" in x:
+            wd = x["closed"]
+            w_ = 36
+            ax.add_patch(Rectangle((pos - GAP / 2, ymin), w_ + GAP, top - ymin, facecolor="#bbb", alpha=0.25, hatch="//",
+                                   edgecolor="#999", lw=0))
+            T(ax, pos + w_ / 2, (top + ymin) / 2, f"{AR_DAYS[wd]} {(monday + timedelta(days=wd)):%m-%d}\nالسوق مقفل (عطلة)",
+              size=11, color="#555", bold=True)
+            pos += w_ + GAP
+            continue
         cs, hi_i, lo_i = sim_5m(x)
         nbar = len(cs)
         x_start, x_end = pos, pos + nbar
@@ -1150,7 +1181,9 @@ def draw_intraday(plan, bars):
             ax.hlines(v, x_start, x_end, color="#e6a100", lw=0.9, ls=":")
             T(ax, x_end - 0.5, v, f"{name} {v:,.0f}", size=7.5, color="#b07800", ha="right", va="bottom")
         ax.hlines(x["open"], x_start, x_end, color="#777", lw=0.8, ls="--")
-        T(ax, x_start + 0.5, x["open"], f"افتتاح {x['open']:,.0f}", size=7.5, color="#555", ha="left", va="top")
+        src = "من سعر الليل الحي" if x.get("open_src") == "live" else "فجوة متوقعة"
+        T(ax, x_start + 0.5, x["open"], f"افتتاح متوقع {x['open']:,.0f}\n({x.get('gap', 0):+.0f} عن إغلاق أمس {x['prev_close']:,.0f}، {src})",
+          size=7.5, color="#555", ha="left", va="top")
         hx, lx = x_start + hi_i, x_start + lo_i
         ax.annotate("", xy=(hx, x["high"]), xytext=(hx, x["high"] + rngmax * 0.2),
                     arrowprops=dict(arrowstyle="->", color="#0a8f55", lw=1.6))

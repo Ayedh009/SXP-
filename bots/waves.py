@@ -564,8 +564,19 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
     _save_alerts(st)
 
 
+def _set_live(ns):
+    """سعر الليل الحي (SPX تقريباً من العقود) يغذي افتتاح أول يوم في خطة الأسبوع."""
+    try:
+        import waves_plan
+        if ns and getattr(ns, "night", None) and not ns.stale and ns.price:
+            waves_plan.LIVE["price"] = float(ns.price)
+    except Exception:
+        pass
+
+
 def tick(api, ns, send=None):
     """ينادى كل دورة. يسجل الصفقات اللي انتهت، ويحدّث تقرير الشهر، ويرسل التنبيهات عبر send(text, chat=None, reply_to=None)."""
+    _set_live(ns)
     if send is not None and os.getenv("WAVES_WEEKLY", "1") != "0":
         try:                       # خطة الأسبوع ومقارنة الأسبوع المنتهي (ما تحتاج السوق مفتوح)
             import waves_plan
@@ -690,6 +701,7 @@ def send_week(api, chat=None, send=None):
 
 
 def answer(api, ns, cmd):
+    _set_live(ns)
     if cmd == "week":
         return "🗓️ خطة الأسبوع: أجهزها وأرسلها بالصورة…"
     if cmd == "stats":
