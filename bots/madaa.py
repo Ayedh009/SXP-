@@ -3,7 +3,7 @@
 
 المدى المتوقع = وسيط مدى نفس الشمعة (نفس الوقت من اليوم) في آخر 20 يوم.
 الأوامر: مدى — مدى الساعه — مدى ربع — مدى نتائج — مدى وقف — مدى شغل
-البوت يرسل لحاله بعد أول 5 دقايق من كل ربع ساعة، ويحسب نتيجة كل توقع بعد إغلاق شمعته.
+المدى بالطلب فقط (مدى 15 / مدى ساعه)؛ الإرسال التلقائي مطفي إلا لو قلت «مدى شغل». البوت يحسب بالخلفية نتيجة كل توقع بعد إغلاق شمعته.
 """
 import json
 import statistics
@@ -207,10 +207,10 @@ def answer(api, ns, cmd):
     with LOCK:
         state = load()
         if what in ("on", "off"):
-            state["off"] = what == "off"
+            state["auto"] = what == "on"
             save(state)
-            return ("🔕 وقفت إرسال المدى التلقائي. الحساب يكمل في الخلفية." if what == "off"
-                    else "🔔 رجع إرسال المدى التلقائي كل ربع ساعة.")
+            return ("🔕 المدى ما يجي لحاله، يجي بس لما تطلبه (مدى 15 / مدى ساعه)." if what == "off"
+                    else "🔔 شغلت إرسال المدى التلقائي كل ربع ساعة. للإيقاف: مدى وقف.")
         if what == "stats":
             return stats_text(state.get("totals", {}))
     if not ns:
@@ -252,5 +252,5 @@ def tick(api, ns, send):
                 state["report"] = []
         state["report"] = state.get("report", [])[-4:]
         save(state)
-    if text and not state.get("off"):
+    if text and state.get("auto"):          # الإرسال التلقائي مطفي افتراضياً، المدى بالطلب
         send(text)
