@@ -67,6 +67,9 @@ jobs:
           print("counts", m["counts"], "| waves", len(lv["waves"]), "| zones", len(lv["zones"]), "| levels", len(lv["levels"]))
           print("price", lv["price"], "| basis", m["basis"], "| trend", lv["trend"]["label"], "| signal", lv["signal"]["text"])
           print("levels", [(l["id"], l["price"]) for l in lv["levels"]])
+          import json as _j, datetime as _d
+          dd = _j.load(open("docs/data/candles_1d.json"))["bars"][-9:]
+          print("daily", [(_d.datetime.utcfromtimestamp(b[0]).strftime("%m-%d %H:%M"), b[2], b[3], b[4]) for b in dd])
           print("keys", [(k["id"], k["price"]) for k in lv["keys"]])
           sc = lv.get("scen") or {}
           print("scen", {k: (v["level"], v["t1"], v["t2"], v["stop"]) for k, v in (sc.get("plans") or {}).items()}, "| channels", [(c["label"], c["dir"], c["broken"]) for c in (sc.get("channel") or {}).get("frames", [])])
