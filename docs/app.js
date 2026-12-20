@@ -474,6 +474,14 @@
         .catch(function () { setSrc("hl", name + " — انقطع", "bad"); });
     }, 5000);
   }
+  (function () {                       // رابط الوسيط من العنوان ?proxy=… ويُحفظ على الجهاز
+    try {
+      var q = new URLSearchParams(location.search).get("proxy");
+      if (q === "off") localStorage.removeItem("proxy");
+      else if (q && /^https:\/\/[\w.-]+\.workers\.dev/.test(q)) localStorage.setItem("proxy", q);
+      if (!C.PROXY_URL) C.PROXY_URL = localStorage.getItem("proxy") || "";
+    } catch (e) {}
+  })();
   function startYahoo() {
     var base = (C.PROXY_URL || "").replace(/\/$/, "");
     var url = (base || "https://query1.finance.yahoo.com") + (base ? "/chart" : "/v8/finance/chart/%5EGSPC") +
