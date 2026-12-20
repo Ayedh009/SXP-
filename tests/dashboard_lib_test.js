@@ -41,7 +41,7 @@ t("الأساس والفرق بين المصدرين", () => {
   assert.ok(Math.abs(L.offset(base, hl) - 71.7) < 0.3);
   hl.forEach((b, i) => { b.close += (i % 2 ? 30 : -30); });                       // غير ثابت: لا نطبقه
   assert.strictEqual(L.offset(base, hl), null);
-  assert.strictEqual(L.offset(base.slice(0, 3), hl.slice(0, 3)), null);
+  assert.strictEqual(L.offset(base.slice(0, 2), hl.slice(0, 2)), null);
 });
 
 t("دمج الشمعة الحية", () => {

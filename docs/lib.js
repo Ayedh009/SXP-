@@ -102,9 +102,9 @@
     var m = {}; hl.forEach(function (b) { m[b.time] = b.close; });
     var d = base.filter(function (b) { return m[b.time] !== undefined; }).slice(-12)
       .map(function (b) { return b.close - m[b.time]; });
-    if (d.length < 4) return null;
+    if (d.length < 3) return null;
     var off = median(d), dev = median(d.map(function (x) { return Math.abs(x - off); }));
-    if (Math.abs(off) > 150 || dev > 6) return null;
+    if (Math.abs(off) > 150 || dev > 15) return null;
     return off;
   }
 

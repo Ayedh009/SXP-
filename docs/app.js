@@ -266,7 +266,7 @@
       });
     });
     if (S.scenOn.channel && sc.channel && S.bars.length > 2) {
-      var times = S.bars.map(function (b) { return b.time; }), n = times.length, step = times[n - 1] - times[n - 2];
+      var times = S.bars.map(function (b) { return b.time; }), n = times.length, step = STEP[S.tf] || 300;
       sc.channel.frames.forEach(function (f) {
         var col = f.minutes >= 60 ? "#38bdf8" : "#a78bfa";
         f.lines.forEach(function (ln, idx) {
@@ -307,6 +307,29 @@
     var l = S.candle.createPriceLine(o);
     if (t) S.tags.push({ price: o.price, title: t, color: o.color });
     return l;
+  }
+  var STEP = { "3m": 180, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
+  function futureGrid(n) {                                       // أزمنة شموع مستقبلية بعد آخر شمعة
+    var last = S.bars[S.bars.length - 1].time, st = STEP[S.tf] || 300, out = [], i;
+    for (i = 1; i <= n; i++) out.push(last + i * st);
+    return out;
+  }
+  function nearestIdx(grid, t) {
+    var lo = 0, hi = grid.length - 1;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (grid[mid] < t) lo = mid + 1; else hi = mid; }
+    return lo > 0 && Math.abs(grid[lo - 1] - t) <= Math.abs(grid[lo] - t) ? lo - 1 : lo;
+  }
+  function densify(pts, extra) {                                 // خط مستقيم على شبكة الشموع: بدون هذا تتكدس النقاط على شموع متجاورة ويصير الخط عمودياً
+    var grid = S.bars.map(function (b) { return b.time; }).concat(futureGrid(extra)), sp = [];
+    pts.forEach(function (p) { var i = nearestIdx(grid, p.time); if (!sp.length || i > sp[sp.length - 1].i) sp.push({ i: i, v: p.value }); });
+    if (sp.length < 2) return [];
+    var out = [], k = 0, i;
+    for (i = sp[0].i; i <= sp[sp.length - 1].i; i++) {
+      while (k < sp.length - 2 && i > sp[k + 1].i) k++;
+      var a = sp[k], b = sp[k + 1], f = b.i === a.i ? 0 : (i - a.i) / (b.i - a.i);
+      out.push({ time: grid[i], value: +(a.v + (b.v - a.v) * f).toFixed(2) });
+    }
+    return out;
   }
   function renderOverlays() {
     S.tags = []; updEma(true);
@@ -377,7 +400,7 @@
       w.proj.forEach(function (p) { pts.push({ time: p.t, value: p.p }); });
       pts = pts.filter(function (p, i) { return i === 0 || p.time > pts[i - 1].time; });
       S.proj.applyOptions({ color: COL[w.frame] || "#22d3ee" });
-      S.proj.setData(pts);
+      S.proj.setData(densify(pts, 60));
     }
     renderPanel();
   }
