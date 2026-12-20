@@ -193,10 +193,98 @@
     }).join("");
   }
 
+
+  /* ───────────── قائمة الخيارات: كول / بوت / تحليل / قناة / المحزم (نفس أوامر تلجرام، ترسم على الشارت وتُقفل) ───────────── */
+  S.scenOn = jget("scenOn", {});
+  S.chanSer = [];
+  S.scenOpen = {};
+  var SCEN_ITEMS = [
+    { k: "call", t: "🟢 كول" }, { k: "put", t: "🔴 بوت" }, { k: "both", t: "🎯 تحليل (كول + بوت + قناة)" },
+    { k: "channel", t: "〰️ قناة الموجة" }, { k: "brief", t: "🪖 المحزم (ملخص الأرقام)" }
+  ];
+  function scenIsOn(k) { return k === "both" ? !!(S.scenOn.call && S.scenOn.put && S.scenOn.channel) : !!S.scenOn[k]; }
+  function scenToggle(k, on) {
+    if (on === undefined) on = !scenIsOn(k);
+    if (k === "both") { ["call", "put", "channel"].forEach(function (x) { S.scenOn[x] = on; }); } else { S.scenOn[k] = on; }
+    jset("scenOn", S.scenOn); renderMenu(); renderOverlays();
+  }
+  function renderMenu() {
+    var m = $("menu"); if (!m) return;
+    m.innerHTML = "";
+    SCEN_ITEMS.forEach(function (it) {
+      var b = document.createElement("button"); b.dataset.k = it.k; b.className = scenIsOn(it.k) ? "on" : "";
+      b.innerHTML = '<span class="chk">' + (scenIsOn(it.k) ? "✓" : "") + "</span><span></span>";
+      b.lastChild.textContent = it.t; m.appendChild(b);
+    });
+    var any = SCEN_ITEMS.some(function (it) { return scenIsOn(it.k); });
+    var x = document.createElement("button"); x.dataset.k = "off"; x.className = "off"; x.textContent = "✕ إغلاق كل الخيارات";
+    if (any) m.appendChild(x);
+    $("menuBtn").classList.toggle("on", any);
+    renderScenCards();
+  }
+  function scenText(k, sc) {
+    if (k === "call" || k === "put") { var p = sc.plans[k]; return { title: k === "call" ? "🟢 كول" : "🔴 بوت", lines: p.text.slice(1), head: p.text[0] }; }
+    if (k === "channel") {
+      var fr = sc.channel.frames.map(function (f) { return "قناة " + f.label + ": " + (f.dir > 0 ? "صاعدة 🟢" : "هابطة 🔴") + (f.broken ? " 💥 مكسورة" : ""); });
+      return { title: "〰️ قناة الموجة", head: fr[0] || "القناة غير واضحة", lines: fr.slice(1).concat((sc.channel.text || "").split("\n")) };
+    }
+    var b = sc.brief, f = function (v) { return v == null ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    return { title: "🪖 المحزم", head: "الاتجاه اللحظي: " + sc.trend + " | SPX " + f(sc.price),
+      lines: ["VWAP " + f(b.vwap) + " | متوسط شمعة 5د " + f(b.atr5), "قمة/قاع الجلسة " + f(b.day_high) + " / " + f(b.day_low),
+        "أمس: قمة " + f(b.prev_high) + " قاع " + f(b.prev_low) + " إغلاق " + f(b.prev_close)]
+        .concat(sc.votes.map(function (v) { return (v.v > 0 ? "🟢 " : v.v < 0 ? "🔴 " : "⚪ ") + v.name; }))
+        .concat(["للحوار مع المحزم نفسه استخدم تلجرام."]) };
+  }
+  function renderScenCards() {
+    var box = $("scenCards"); if (!box) return;
+    box.innerHTML = "";
+    var sc = S.levels && S.levels.scen; if (!sc) return;
+    ["call", "put", "channel", "brief"].forEach(function (k) {
+      if (!S.scenOn[k]) return;
+      var d = scenText(k, sc), card = document.createElement("div"), open = !!S.scenOpen[k];
+      card.className = "sc " + k + (open ? " open" : ""); card.dataset.k = k;
+      var head = document.createElement("div"); head.className = "sch";
+      var t = document.createElement("b"); t.textContent = d.title;
+      var h = document.createElement("span"); h.textContent = d.head;
+      var x = document.createElement("button"); x.className = "scx"; x.dataset.close = k; x.textContent = "✕"; x.setAttribute("aria-label", "إغلاق");
+      head.appendChild(x); head.appendChild(t); head.appendChild(h); card.appendChild(head);
+      if (open) { var body = document.createElement("div"); body.className = "scb"; body.textContent = d.lines.filter(Boolean).join("\n"); card.appendChild(body); }
+      box.appendChild(card);
+    });
+  }
+  function drawScen(lv) {
+    var sc = lv && lv.scen; if (!sc) return;
+    ["call", "put"].forEach(function (side) {
+      if (!S.scenOn[side] || !sc.plans[side]) return;
+      var p = sc.plans[side], g = side === "call", W = g ? "CALL " : "PUT ", col = g ? "#22c55e" : "#ef4444";
+      [[p.level, W + "دخول " + (g ? "فوق " : "تحت ") + p.level, col, 0, 2], [p.t1, W + "هدف 1", col, 2, 1],
+       [p.t2, W + "هدف 2", col, 2, 1], [p.stop, W + "وقف", "#f59e0b", 2, 1]].forEach(function (r) {
+        S.lines.push(S.candle.createPriceLine({ price: r[0], color: r[2], lineWidth: r[4], lineStyle: r[3], axisLabelVisible: true, title: r[1] }));
+      });
+    });
+    if (S.scenOn.channel && sc.channel && S.bars.length > 2) {
+      var times = S.bars.map(function (b) { return b.time; }), n = times.length, step = times[n - 1] - times[n - 2];
+      sc.channel.frames.forEach(function (f) {
+        var col = f.minutes >= 60 ? "#38bdf8" : "#a78bfa";
+        f.lines.forEach(function (ln, idx) {
+          var slope = (ln.p2 - ln.p1) / (ln.t2 - ln.t1), at = function (t) { return ln.p1 + slope * (t - ln.t1); };
+          var from = Math.max(L.snap(times, ln.t1), times[0]), pts = [];
+          times.forEach(function (t) { if (t >= from) pts.push({ time: t, value: +at(t).toFixed(2) }); });
+          for (var i = 1; i <= 8; i++) { var tt = times[n - 1] + i * step; pts.push({ time: tt, value: +at(tt).toFixed(2) }); }
+          if (pts.length < 2) return;
+          var ser = S.chart.addLineSeries({ color: col, lineWidth: 2, lineStyle: idx ? 2 : 0, priceLineVisible: false, lastValueVisible: false,
+            crosshairMarkerVisible: false, autoscaleInfoProvider: function () { return null; } });
+          ser.setData(pts); S.chanSer.push(ser);
+        });
+      });
+    }
+  }
+
   /* ───────────── مستويات البوت ───────────── */
   var COLORS = { stop: "#ef4444", trail: "#f59e0b", trigger: "#22d3ee", tp: "#cbd5e1" };
   function renderOverlays() {
     S.lines.forEach(function (l) { S.candle.removePriceLine(l); }); S.lines = [];
+    S.chanSer.forEach(function (x) { try { S.chart.removeSeries(x); } catch (e) { /* تجاهل */ } }); S.chanSer = [];
     var lv = S.levels;
     S.candle.setMarkers([]); S.proj.setData([]);
     S.sig = "";
@@ -234,6 +322,7 @@
           title: z.kind === "s" ? "دعم (مضاف)" : "مقاومة (مضافة)" }));
       });
     });
+    drawScen(lv);
     if (S.show.waves && S.bars.length) {
       var times = S.bars.map(function (b) { return b.time; }), mk = [];
       lv.waves.forEach(function (w) {
@@ -562,6 +651,21 @@
       localStorage.setItem("show2", JSON.stringify(S.show)); renderOverlays();
     });
     [].forEach.call($("tog").children, function (b) { b.classList.toggle("on", !!S.show[b.dataset.k]); });
+    renderMenu();
+    $("menuBtn").addEventListener("click", function (e) { e.stopPropagation(); $("menu").classList.toggle("open"); });
+    $("menu").addEventListener("click", function (e) {
+      var b = e.target.closest("button"), k = b && b.dataset.k; if (!k) return;
+      if (k === "off") { ["call", "put", "channel", "brief"].forEach(function (x) { S.scenOn[x] = false; }); jset("scenOn", S.scenOn); renderMenu(); renderOverlays(); return; }
+      scenToggle(k);
+      if (scenIsOn(k) && !(S.levels && S.levels.scen)) note("بيانات الخيارات غير متوفرة بعد، تتحدث مع التصدير القادم", 5000);
+    });
+    document.addEventListener("click", function (e) { if (!e.target.closest(".menuwrap")) $("menu").classList.remove("open"); });
+    $("scenCards").addEventListener("click", function (e) {
+      var c = e.target.closest("[data-close]");
+      if (c) { scenToggle(c.dataset.close, false); return; }
+      var card = e.target.closest(".sc"); if (!card) return;
+      S.scenOpen[card.dataset.k] = !S.scenOpen[card.dataset.k]; renderScenCards();
+    });
   }
   function boot() {
     ensureLib().then(function () {

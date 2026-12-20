@@ -113,20 +113,26 @@ def trend_of(daily):
     return dict(label="متذبذب", detail="EMA20 و EMA50 متقاربان", dir=0)
 
 
-def key_levels(daily):
+def ref_date(now):
+    """تاريخ «اليوم» للمستويات: في السبت والأحد هو الإثنين القادم، فأمس = الجمعة والأسبوع الماضي = الأسبوع المنتهي للتو."""
+    d = now.date()
+    return d + timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d
+
+
+def key_levels(daily, now=None):
     """أعلى/أدنى أمس والأسبوع الماضي وأعلى/أدنى الشهر الماضي."""
     out = []
     if len(daily) < 3:
         return out
-    last = daily[-1].t.date()
-    done = [b for b in daily if b.t.date() < last] or daily[:-1]
+    ref = ref_date(now) if now is not None else daily[-1].t.date()
+    done = [b for b in daily if b.t.date() < ref] or daily[:-1]
     y = done[-1]
     out += [("PDH", "أعلى أمس", y.h), ("PDL", "أدنى أمس", y.l)]
-    mon = last - timedelta(days=last.weekday())
+    mon = ref - timedelta(days=ref.weekday())
     pw = [b for b in daily if mon - timedelta(days=7) <= b.t.date() < mon]
     if pw:
         out += [("PWH", "أعلى الأسبوع الماضي", max(b.h for b in pw)), ("PWL", "أدنى الأسبوع الماضي", min(b.l for b in pw))]
-    first = last.replace(day=1)
+    first = ref.replace(day=1)
     pm_end = first - timedelta(days=1)
     pm = [b for b in daily if b.t.date().year == pm_end.year and b.t.date().month == pm_end.month]
     if pm:
@@ -218,7 +224,7 @@ def build_levels(api, bars5, daily, hourly, now, alerts, extra=(), comb5=None):
         signal = dict(kind="none", side=0, text="لا يوجد نموذج جاهز الآن")
     view = bot_view(comb5 or bars5, hourly, daily, now)
     zones += view["zones"]
-    return dict(price=R2(price), trend=trend, signal=signal, levels=lv, keys=key_levels(daily), sr=view["sr"], zones=zones,
+    return dict(price=R2(price), trend=trend, signal=signal, levels=lv, keys=key_levels(daily, now), sr=view["sr"], scen=view.get("scen"), zones=zones,
                 waves=packs, alerts=alerts, note="المستويات بأسعار SPX المرجعية؛ ES يُحوَّل بطرح الأساس.")
 
 
@@ -242,13 +248,13 @@ def bot_view(comb5, comb1h, daily, now):
     ctrl, ns.vwap = s.control_series(today)
     ns.control, ns.bias1h = ctrl[-1], s.htf_bias(comb1h)
     sr = [dict(id="CTRL", label="خط الكنترول", price=R2(ns.control)), dict(id="VWAP", label="VWAP", price=R2(ns.vwap))]
-    done = [b for b in daily if b.t.date() < last.t.date()] or daily
+    done = [b for b in daily if b.t.date() < ref_date(now)] or daily
     if done:
         H, L, C = done[-1].h, done[-1].l, done[-1].c
         pp = (H + L + C) / 3
         sr += [dict(id="PP", label="نقطة المحور", price=R2(pp)), dict(id="R1", label="مقاومة R1", price=R2(2 * pp - L)),
                dict(id="S1", label="دعم S1", price=R2(2 * pp - H))]
-    for k in key_levels(daily):
+    for k in key_levels(daily, now):
         sr.append(dict(id=k["id"], label=k["label"], price=k["price"]))
     zs = []
     r = zones.read(closed, ns.atr1h, ns.price, zones.side_of(ns))
@@ -262,7 +268,68 @@ def bot_view(comb5, comb1h, daily, now):
             sr.append(dict(id="CISD", label="CISD", price=R2(r.cisd)))
         if r.line is not None:
             sr.append(dict(id="TL", label="خط الاتجاه", price=R2(r.line)))
-    return dict(sr=sr, zones=zs, side=r.side if r else None)
+    scen = None
+    try:
+        scen = build_scen(ns, day, today, done, zs, comb1h, closed, last, sr)
+    except Exception as e:                       # القائمة العلوية اختيارية، ما نوقف التصدير بسببها
+        print("scen:", type(e).__name__, e)
+    return dict(sr=sr, zones=zs, side=r.side if r else None, scen=scen)
+
+
+def _chan(cs, minutes, label):
+    """قناة الموجة (خط الأساس والخط الموازي) كنقطتين لكل خط، ممتدة قدام الشمعة الأخيرة."""
+    import channel
+    w = channel.wave(cs, minutes)
+    if not w or not w.base:
+        return None
+    n, step = len(w.cs), minutes * 60
+    t_last = int(w.cs[-1].t.timestamp())
+    t1 = int(w.cs[w.cs.index(next(c for c in w.cs if c.t == w.anchor))].t.timestamp())
+    ext = 12
+    lines = []
+    for name, ln in (("base", w.base), ("other", w.other)):
+        i0 = ln[0]
+        lines.append(dict(id=name, t1=t1, p1=R2(ln[1]), t2=t_last + ext * step, p2=R2(channel.at(ln, n - 1 + ext))))
+    return dict(minutes=minutes, label=label, dir=w.dir, broken=bool(w.broken), lines=lines, w=w)
+
+
+def build_scen(ns, day, today, done, zs, comb1h, closed, last, sr):
+    """نفس منطق أوامر تلجرام كول/بوت/تحليل/قناة، مجهّزة للرسم على الشارت."""
+    import ask
+    import channel
+    ns.day, ns.stale, ns.night = day, False, None
+    ns.day_high, ns.day_low = max(b.h for b in today), min(b.l for b in today)
+    ns.mid = (ns.day_high + ns.day_low) / 2
+    if done:
+        y = done[-1]
+        ns.prev_high, ns.prev_low, ns.prev_close = y.h, y.l, y.c
+        ns.pivot = (y.h + y.l + y.c) / 3
+        ns.r1, ns.s1 = 2 * ns.pivot - y.l, 2 * ns.pivot - y.h
+    else:
+        ns.prev_high = ns.prev_low = ns.prev_close = ns.pivot = ns.r1 = ns.s1 = None
+    ns.zones = [SimpleNamespace(name=z["label"].split(" ")[0] + " zone", lo=z["lo"], hi=z["hi"]) for z in zs]
+    ups, downs = ask.levels(ns)
+    plans = {}
+    for side in ("CALL", "PUT"):
+        ask.LOCKS.pop(side, None)
+        txt = ask.plan(ns, side, ups, downs)
+        p = ask.LOCKS[side]
+        plans[side.lower()] = dict(name=p["name"], level=R2(p["level"]), t1=R2(p["t1"]), t2=R2(p["t2"]), stop=R2(p["stop"]),
+                                   text=txt)
+    v = ask.votes(ns)
+    chans = [c for c in (_chan(closed, 5, "5د"), _chan(comb1h, 60, "ساعة")) if c]
+    wmap = {c["minutes"]: c["w"] for c in chans}
+    ctext = channel.scenario(wmap, 5) if wmap else ""
+    for c in chans:
+        c.pop("w")
+    way = ask.trend(ns)
+    return dict(
+        price=R2(ns.price), trend={"UP": "صاعد", "DOWN": "هابط", None: "مختلط"}[way],
+        votes=[dict(name=n, v=x) for n, x in v], plans=plans, channel=dict(frames=chans, text=ctext),
+        ups=[dict(name=n, price=R2(x)) for n, x in ups], downs=[dict(name=n, price=R2(x)) for n, x in downs],
+        brief=dict(vwap=R2(ns.vwap), atr5=R2(ns.atr5), day_high=R2(ns.day_high), day_low=R2(ns.day_low),
+                   prev_high=R2(ns.prev_high) if ns.prev_high else None, prev_low=R2(ns.prev_low) if ns.prev_low else None,
+                   prev_close=R2(ns.prev_close) if ns.prev_close else None))
 
 
 def read_alerts():

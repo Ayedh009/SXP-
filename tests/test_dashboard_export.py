@@ -124,6 +124,34 @@ class Export(unittest.TestCase):
         self.assertTrue(all(z["lo"] < z["hi"] for z in bot))
         self.assertTrue({z["kind"] for z in bot} <= {"demand", "supply"})
 
+    def test_weekend_previous_week(self):
+        """الأحد: الأسبوع الماضي = الأسبوع المنتهي للتو (الإثنين–الجمعة)، وأمس = الجمعة."""
+        from types import SimpleNamespace as N
+        days = []
+        d = datetime(2026, 11, 30, 9, 30, tzinfo=NY)           # إثنين
+        while d < datetime(2026, 12, 19, tzinfo=NY):
+            if d.weekday() < 5:
+                days.append(N(t=d, o=7000, h=7100 + d.day, l=6900 - d.day, c=7050))
+            d += timedelta(days=1)
+        sunday = datetime(2026, 12, 20, 10, 40, tzinfo=NY)
+        k = {x["id"]: x["price"] for x in X.key_levels(days, sunday)}
+        self.assertEqual(k["PDH"], 7100 + 18)                   # الجمعة 18
+        self.assertEqual(k["PWH"], 7100 + 18)                   # أعلى الأسبوع 14–18
+        self.assertEqual(k["PWL"], 6900 - 18)
+        wed = datetime(2026, 12, 16, 11, 0, tzinfo=NY)
+        k = {x["id"]: x["price"] for x in X.key_levels(days, wed)}
+        self.assertEqual(k["PDH"], 7100 + 15)                   # أمس = الثلاثاء 15
+        self.assertEqual(k["PWH"], 7100 + 11)                   # الأسبوع 7–11
+
+    def test_scenarios(self):
+        sc = self.levels["scen"]
+        self.assertIsNotNone(sc)
+        for side in ("call", "put"):
+            p = sc["plans"][side]
+            self.assertTrue(p["stop"] != p["level"] and p["t1"] != p["t2"])
+        self.assertGreater(sc["plans"]["call"]["t2"], sc["plans"]["call"]["level"])
+        self.assertLess(sc["plans"]["put"]["t2"], sc["plans"]["put"]["level"])
+
     def test_meta(self):
         self.assertEqual(self.meta["counts"]["1d"], len(self.load("candles_1d.json")["bars"]))
         self.assertAlmostEqual(self.meta["basis"], BASIS, delta=1.0)

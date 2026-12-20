@@ -79,3 +79,21 @@ h2{font-size:17px;margin:0 0 14px}
 @media (max-width:900px){.chartwrap{height:66vh}}
 
 #timer{position:absolute;right:0;z-index:4;background:#10b981;color:#fff;font:600 11px system-ui,sans-serif;text-align:center;padding:2px 0;pointer-events:none;direction:ltr;display:none;font-variant-numeric:tabular-nums;border-radius:2px}
+
+/* قائمة الخيارات */
+.menuwrap{position:relative}
+.toolbar .menuwrap>button{background:var(--panel2);border:1px solid var(--line);color:#e5e7eb;font-weight:600}
+.toolbar .menuwrap>button.on{background:#1e3a8a;border-color:#2f55b8}
+#menu{display:none;position:absolute;top:calc(100% + 6px);right:0;z-index:40;min-width:250px;background:#111a2e;border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 30px #000a;flex-direction:column;gap:2px}
+#menu.open{display:flex}
+#menu button{display:flex;align-items:center;gap:10px;width:100%;text-align:right;padding:11px 12px;font-size:14px;color:#e5e7eb;border-radius:9px}
+#menu button:active{background:#243049}
+#menu button.on{background:#16243f}
+#menu .chk{width:18px;color:#4ade80;font-weight:700}
+#menu .off{color:#fca5a5;justify-content:center;border-top:1px solid var(--line);border-radius:0 0 9px 9px;margin-top:4px}
+#scenCards{position:absolute;left:8px;bottom:36px;z-index:6;display:flex;flex-direction:column;gap:6px;width:min(300px,78%);max-height:52%;overflow:auto;direction:rtl}
+.sc{background:#0f172af0;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:12.5px;line-height:1.55;cursor:pointer;border-right:3px solid #64748b}
+.sc.call{border-right-color:#22c55e}.sc.put{border-right-color:#ef4444}.sc.channel{border-right-color:#a78bfa}.sc.brief{border-right-color:#f59e0b}
+.sch{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}.sch span{color:#cbd5e1;flex:1 1 100%}
+.scx{margin-right:auto;order:3;background:none;border:0;color:#94a3b8;font-size:15px;padding:2px 6px;cursor:pointer}
+.scb{white-space:pre-line;color:#cbd5e1;margin-top:5px;border-top:1px solid #1e293b;padding-top:5px}
