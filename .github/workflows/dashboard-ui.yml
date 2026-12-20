@@ -19,7 +19,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: بيانات + مكتبة الشارت
         run: |
-          python tools/export_selftest.py docs/data
+          python tools/export_dashboard.py
           mkdir -p docs/vendor /tmp/lw && cd /tmp/lw
           npm pack lightweight-charts@4.2.3 --silent && tar xzf lightweight-charts-4.2.3.tgz
           cp package/dist/lightweight-charts.standalone.production.js "$GITHUB_WORKSPACE/docs/vendor/"
@@ -27,7 +27,7 @@ jobs:
         run: |
           (cd docs && python -m http.server 8080 >/tmp/http.log 2>&1 &)
           sleep 2
-          for tf in 15m 4h 1d; do
+          for tf in 15m 4h; do
             for sz in "1400,900:desk" "430,900:mob"; do
               echo "== $tf ${sz##*:}"
               google-chrome --headless=new --no-sandbox --disable-gpu --window-size=${sz%%:*} --virtual-time-budget=9000 \

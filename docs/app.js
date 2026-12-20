@@ -275,7 +275,7 @@
         for (var i = 3; i < d.length; i += 4 * 37) if (d[i] > 0) px++;
         $("basis").textContent = "ZDBG drawn=" + (S.zdrawn || 0) + " pixels=" + px + " canvas=" + cv.width + "x" + cv.height + " css=" + cv.clientWidth + "x" + cv.clientHeight +
           " zones=" + (S.levels ? S.levels.zones.length : -1) + " bars=" + S.bars.length + " vr=" + JSON.stringify(S.chart.timeScale().getVisibleLogicalRange()) +
-          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " err=" + (S.zerr || "-");
+          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
       }
       requestAnimationFrame(frame);
     }
@@ -287,7 +287,7 @@
       var sig = [vr && vr.from, vr && vr.to, y0, S.tf, S.bars.length, S.show.zones, S.my.length, S.levels && S.levels.zones.length].join("|");
       if (sig !== S.sig) {
         S.sig = sig;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); S.zdrawn = 0;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); S.zdrawn = 0; S.zlog = [];
         if (S.show.zones && (S.levels || S.my.length)) {
           var pa = S.chart.priceScale("right").width(), right = w - (pa || 56);
           var allz = (S.levels ? S.levels.zones : []).concat(S.my.map(function (m) {
@@ -300,7 +300,7 @@
             var x0 = xs === null ? 0 : Math.max(0, xs), supply = z.kind === "supply";
             ctx.fillStyle = supply ? "rgba(239,68,68," + (z.mine ? ".24" : ".16") + ")" : "rgba(34,197,94," + (z.mine ? ".22" : ".14") + ")";
             ctx.strokeStyle = supply ? "rgba(239,68,68,.75)" : "rgba(34,197,94,.7)";
-            S.zdrawn++;
+            S.zdrawn++; S.zlog.push([z.kind, Math.round(x0), Math.round(ya), Math.round(yb), Math.round(right)].join(","));
             ctx.lineWidth = 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
             ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "12px system-ui,Tahoma,sans-serif";
             ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
