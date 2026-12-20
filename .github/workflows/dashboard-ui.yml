@@ -1,0 +1,42 @@
+name: Dashboard UI check
+
+# يشغّل اللوحة في Chrome بدون واجهة بمكتبة الشارت الحقيقية ويلتقط صور (سطح المكتب والجوال) + أخطاء الكونسول.
+on:
+  workflow_dispatch:
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt
+      - name: بيانات + مكتبة الشارت
+        run: |
+          python tools/export_selftest.py docs/data
+          mkdir -p docs/vendor /tmp/lw && cd /tmp/lw
+          npm pack lightweight-charts@4.2.3 --silent && tar xzf lightweight-charts-4.2.3.tgz
+          cp package/dist/lightweight-charts.standalone.production.js "$GITHUB_WORKSPACE/docs/vendor/"
+      - name: لقطات
+        run: |
+          mkdir -p /tmp/shots
+          (cd docs && python -m http.server 8080 >/tmp/http.log 2>&1 &)
+          sleep 2
+          for tf in 15m 4h 1d; do
+            for sz in "1400,900:desk" "430,900:mob"; do
+              google-chrome --headless=new --no-sandbox --disable-gpu --window-size=${sz%%:*} --virtual-time-budget=9000 \
+                --enable-logging=stderr --v=0 --screenshot=/tmp/shots/${tf}_${sz##*:}.png "http://localhost:8080/?tf=$tf" 2>/tmp/shots/log_${tf}_${sz##*:}.txt || true
+            done
+          done
+          grep -h "CONSOLE" /tmp/shots/log_*.txt | head -40 || true
+          ls -la /tmp/shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: /tmp/shots

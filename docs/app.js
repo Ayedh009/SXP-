@@ -5,7 +5,7 @@
   var TF_HL = { "3m": "3m", "5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1d" };
   var COL = { "1H": "#22d3ee", "15m": "#f59e0b", "5m": "#a78bfa", "4h": "#34d399", "1d": "#f472b6" };
   var S = {
-    tf: localStorage.getItem("tf") || "15m", chart: null, candle: null, vol: null, proj: null, lines: [], bars: [],
+    tf: new URLSearchParams(location.search).get("tf") || localStorage.getItem("tf") || "15m", chart: null, candle: null, vol: null, proj: null, lines: [], bars: [],
     levels: null, meta: null, snap5: null, offset: null, price: null, prevClose: null, generated: 0,
     show: { levels: true, zones: true, waves: true, proj: true, keys: true, liq: true }, src: { kind: "—", name: "—", cls: "", last: 0 },
     ws: null, wsTries: 0, poll: null, want: null, local: [], lastPx: null, sig: ""
@@ -264,7 +264,16 @@
   /* مناطق العرض والطلب: مستطيلات على كانفس فوق الشارت */
   function zonesLoop() {
     var cv = $("zones"), ctx = cv.getContext("2d");
+    var DEBUG = /[?&]debug/.test(location.search);
     function frame() {
+      try { draw(); } catch (e) {
+        S.zerr = String(e && e.message || e);                       // أي خطأ في الرسم ما يوقف الحلقة
+        if (!S.zshown) { S.zshown = true; note("خطأ برسم المناطق: " + S.zerr, 9000); }
+      }
+      if (DEBUG) $("basis").textContent = "zones drawn: " + (S.zdrawn || 0) + " err: " + (S.zerr || "-");
+      requestAnimationFrame(frame);
+    }
+    function draw() {
       var w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); S.sig = ""; }
       var vr = S.chart.timeScale().getVisibleLogicalRange();
@@ -272,7 +281,7 @@
       var sig = [vr && vr.from, vr && vr.to, y0, S.tf, S.bars.length, S.show.zones, S.my.length, S.levels && S.levels.zones.length].join("|");
       if (sig !== S.sig) {
         S.sig = sig;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); S.zdrawn = 0;
         if (S.show.zones && (S.levels || S.my.length)) {
           var pa = S.chart.priceScale("right").width(), right = w - (pa || 56);
           var allz = (S.levels ? S.levels.zones : []).concat(S.my.map(function (m) {
@@ -285,6 +294,7 @@
             var x0 = xs === null ? 0 : Math.max(0, xs), supply = z.kind === "supply";
             ctx.fillStyle = supply ? "rgba(239,68,68," + (z.mine ? ".24" : ".16") + ")" : "rgba(34,197,94," + (z.mine ? ".22" : ".14") + ")";
             ctx.strokeStyle = supply ? "rgba(239,68,68,.75)" : "rgba(34,197,94,.7)";
+            S.zdrawn++;
             ctx.lineWidth = 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
             ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "12px system-ui,Tahoma,sans-serif";
             ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
@@ -292,7 +302,6 @@
           });
         }
       }
-      requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   }
