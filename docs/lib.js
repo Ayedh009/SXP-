@@ -109,7 +109,7 @@
     var m = {}; hl.forEach(function (b) { m[b.time] = b.close; });
     var d = base.filter(function (b) { return m[b.time] !== undefined; }).slice(-12)
       .map(function (b) { return b.close - m[b.time]; });
-    if (d.length < 3) return null;
+    if (d.length < 2 || (d.length < 3 && Math.max.apply(null, d) - Math.min.apply(null, d) > 3)) return null;   // بعد افتتاح الأحد قد تتوفر شمعتان مشتركتان فقط
     var off = median(d), dev = median(d.map(function (x) { return Math.abs(x - off); }));
     if (Math.abs(off) > 150 || dev > 15) return null;
     return off;
