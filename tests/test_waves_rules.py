@@ -225,6 +225,32 @@ class Engine(unittest.TestCase):
         for needle in ("إبطال العد", "نطاق الإبطال الصارم", "التركيب الداخلي يخالف", "الفريم الأعلى", "طول الموجة 1"):
             self.assertIn(needle, txt)
 
+    def test_nested_w3_inside_w5(self):
+        """موجة 3 تبدأ من قاع الموجة 4 = موجة 3 فرعية داخل 5، والهدف الممتد ما يختلط مع هدف الوسيط."""
+        p = pivots([0, 10, 5, 20, 12, 22, 19])          # 0..4 ثم 5 جارية: القاع 12 هو نهاية الموجة 4
+        cnt = R.best_count(p[:5])
+        c3 = waves._w3(p[4:7])
+        a = dict(c3, frame=15, stop=18.0, rr=3.0, count=cnt, degree=None)
+        self.assertIsNotNone(waves.parent_note(a))
+        txt = waves._wave_lines(a)
+        self.assertIn("موجة 3 فرعية داخل الموجة 5", txt)
+        self.assertIn("هدف الموجة 5", txt)
+        import waves_plan
+        waves_plan.set_cal({"W3": dict(n=100, r=[0.5, 0.73, 1.2], t=[1, 1, 1])})
+        try:
+            med = waves.median_target(a)
+            self.assertAlmostEqual(med, 19 + 0.73 * 10, places=6)
+            line = waves._target_line(dict(a, level=22.0))
+            self.assertIn("وسيط التاريخ", line)
+            self.assertIn("هدف ممتد", line)
+        finally:
+            waves_plan.set_cal(None)
+
+    def test_weekend_footer(self):
+        import clock
+        self.assertTrue(clock.weekend_closed(datetime(2026, 12, 19, 15, 5, tzinfo=clock.NY).timestamp()))
+        self.assertFalse(clock.weekend_closed(datetime(2026, 12, 21, 10, 0, tzinfo=clock.NY).timestamp()))
+
 
 if __name__ == "__main__":
     unittest.main()

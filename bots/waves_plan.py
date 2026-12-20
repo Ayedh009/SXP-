@@ -406,7 +406,7 @@ def draw(item, symbol, title_extra="", overlay=None):
             pv = p["price"]
         cur = (gp[-1]["i"] - lo, gp[-1]["price"])
     for val, col, name in ((item["level"], "#e6a100", "break"), (item["stop"], "#c62828", "stop"),
-                           (item["target"], "#0a8f55", "target")):
+                           (item["target"], "#0a8f55", "ext target" if item["kind"] == "W3" else "target")):
         ax.axhline(val, color=col, lw=1, ls=":", zorder=1)
         ax.text(-0.8, val, f"{name} {val:,.1f} ", color=col, fontsize=8.5, va="center", ha="right",
                 bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=col, lw=0.6), clip_on=False)

@@ -275,7 +275,8 @@ def htf_status(htf, cand, tclose):
         seg = [b for b in htf["bars"][c["last"].i + 1:] if b.t + m <= tclose]
         if broken(seg, c["side"], c["base"]):
             return False, f"الفريم الأعلى ({name}): انكسر قاع الموجة {2 if c['kind'] == 'W3' else 4}"
-        return True, f"الفريم الأعلى ({name}) يؤكد: {KINDS[c['kind']]} صحيحة (قواعد 2 و4 محققة)"
+        return True, (f"الفريم الأعلى ({name}) يؤكد الاتجاه: عده الحالي {KINDS[c['kind']]} "
+                      f"وقواعد 2 و4 سليمة والقاع ({c['base']:,.1f}) ما انكسر")
     if any(c["side"] == -cand["side"] for c in candidates(p) if c["kind"] in ("W3", "W5")):
         return False, f"الفريم الأعلى ({name}) عكس الاتجاه"
     return False, f"الفريم الأعلى ({name}) ما فيه عد دافع صحيح باتجاهه"
@@ -606,11 +607,44 @@ def _side(t):
     return "🟢 كول CALL" if t > 0 else "🔴 بوت PUT"
 
 
+def parent_note(a):
+    """لو نموذج موجة 3 يبدأ من نفس قاع الموجة 4 في عد موجة 5 جارٍ: هو موجة 3 فرعية داخل 5، والعد واحد مو اثنين."""
+    c, cand = a.get("count"), a.get("cand") or a
+    if (a["kind"] == "W3" and c and c.get("ok") and c["kind"] == "W5" and c.get("p4") is not None
+            and abs(cand["piv"][0].p - c["p4"]) < 1e-6):
+        return c
+    return None
+
+
+def median_target(a):
+    """هدف الموجة 3 بوسيط التاريخ (نفس رقم المسار المتوقع)، أو None لو ما فيه معايرة."""
+    if a["kind"] != "W3":
+        return None
+    try:
+        import waves_plan
+        row = waves_plan.cal("W3")
+    except Exception:
+        return None
+    if not row:
+        return None
+    t = a["side"]
+    x = [t * q.p for q in (a.get("cand") or a)["piv"]]
+    return t * (x[2] + row["r"][1] * (x[1] - x[0]))
+
+
 def _wave_lines(it):
     """أسطر الموجة: رقمها ودرجتها، الشروط الصارمة، نقطة الإبطال، الفريم الأعلى، التركيب الداخلي، ملاحظات الهدف."""
     L = []
     c = it.get("count")
-    if c:
+    par = parent_note(it)
+    if par:
+        L.append(f"🔢 هذا النموذج موجة 3 فرعية داخل الموجة 5 الجارية (بدأت من قاع الموجة 4 عند {par['p4']:,.1f})")
+        L.append(f"✅ الشروط الصارمة للعد الأكبر: " + "، ".join(t for t, ok in par["checks"] if ok))
+        L.append(f"⛔ إبطال العد الأكبر: {par['invalid']:,.1f} | هدف الموجة 5 (نهاية 4 + طول 1): {par['target']:,.1f}"
+                 f"، امتداد 1.618× عند {par['ext_target']:,.1f}")
+        if it.get("degree"):
+            L.append("🧭 الدرجة الكبرى: " + it["degree"]["text"])
+    elif c:
         L.append(waves_rules.describe(c, it["frame"], it.get("degree")))
     if it.get("htf_text"):
         L.append(("✅ " if it.get("htf") else "⚠️ " if it.get("htf") is False else "ℹ️ ") + it["htf_text"])
@@ -630,12 +664,23 @@ def _wave_lines(it):
     return "\n".join(L)
 
 
+def _target_line(a):
+    """وقف وهدف: لموجة 3 نعرض هدف الوسيط التاريخي وهدف فيبوناتشي الممتد، والعائد/المخاطرة لكل منهما."""
+    risk = abs(a["level"] - a["stop"]) or 1e-9
+    med = median_target(a)
+    if med is not None and a["side"] * (med - a["level"]) > 0:
+        r_med = abs(med - a["level"]) / risk
+        return (f"وقف {a['stop']:,.1f} | هدف متوقع (وسيط التاريخ) {med:,.1f} → عائد/مخاطرة {r_med:.1f}\n"
+                f"هدف ممتد (1.618×) {a['target']:,.1f} → عائد/مخاطرة {a['rr']:.1f} (لو تمددت الموجة)")
+    return f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}"
+
+
 def _msg_armed(symbol, a):
     way = "فوق" if a["side"] > 0 else "تحت"
     return (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n"
             f"👀 نموذج {KINDS[a['kind']]} جاهز على {LABEL_FRAME[a['frame']]}\n"
             f"ينتظر إغلاق شمعة {way} {a['level']:,.1f}\n"
-            f"وقف {a['stop']:,.1f} | هدف {a['target']:,.1f} | عائد/مخاطرة {a['rr']:.1f}\n" + _wave_lines(a))
+            + _target_line(a) + "\n" + _wave_lines(a))
 
 
 def _msg_entry(symbol, tr):

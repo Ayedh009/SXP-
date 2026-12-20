@@ -69,8 +69,9 @@ def diagnose(p):
         q = p[-5:]
         s, x = norm(q)
         wn, why = impulse_reason(x)
+        w1 = x[1] - x[0]
         out.append(dict(kind="W5", side=s, stage="دخول الموجة 5", wave_done=4, ok=wn is None, cancel=why, cancel_wave=wn,
-                        invalid=q[0].p, stop_zone=q[1].p,
+                        invalid=q[0].p, stop_zone=q[1].p, p4=q[4].p, target=s * (x[4] + w1), ext_target=s * (x[4] + 1.618 * w1),
                         checks=[("الموجة 2 ما تجاوزت بداية الموجة 1", x[2] > x[0]),
                                 ("الموجة 3 أطول من الموجة 1 وتجاوزت نهايتها", x[3] > x[1] and x[3] - x[2] >= x[1] - x[0]),
                                 ("الموجة 4 ما دخلت نطاق الموجة 1", x[4] > x[1])]))

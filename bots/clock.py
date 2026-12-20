@@ -14,6 +14,13 @@ def note(symbol, candle_t, price_t=None):
     LAST[symbol.replace("%5E", "^")] = (int(candle_t) // 300 * 300, price_t)
 
 
+def weekend_closed(ts):
+    """إغلاق عقود S&P الأسبوعي: من الجمعة 5 م إلى الأحد 6 م بتوقيت نيويورك."""
+    t = datetime.fromtimestamp(ts, NY)
+    d, m = t.weekday(), t.hour * 60 + t.minute
+    return d == 5 or (d == 4 and m >= 17 * 60) or (d == 6 and m < 18 * 60)
+
+
 def footer(now=None):
     if PRIMARY not in LAST:
         return ""
@@ -31,6 +38,9 @@ def footer(now=None):
     state = "مغلقة" if price_t is None or now >= end else "جارية"
     what = f"آخر سعر {at(price_t, f='%H:%M:%S')}" if price_t else f"أغلقت {at(end)}"
     source = f"\n📡 المصدر: {SOURCE}" if SOURCE else ""
+    if weekend_closed(now):
+        state = "(السوق مقفل، عطلة نهاية الأسبوع)"
+        source += "\n🔒 العقود والأسهم مقفلة؛ أي سعر هنا من Hyperliquid (تقريبي) وليس تداول رسمي"
     return (f"\n┄┄┄┄┄┄\n🕯 الشمعة: {at(start)}–{at(end)} نيويورك (بتوقيتك {at(start, LOCAL)}) {state}\n"
             f"⏱ {what} | أُرسلت {at(now, f='%H:%M:%S')} | التأخير {took} {mark}{source}")
 
