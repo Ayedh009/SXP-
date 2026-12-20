@@ -7,7 +7,7 @@
   var S = {
     tf: localStorage.getItem("tf") || "15m", chart: null, candle: null, vol: null, proj: null, lines: [], bars: [],
     levels: null, meta: null, snap5: null, offset: null, price: null, prevClose: null, generated: 0,
-    show: { levels: true, zones: true, waves: true, proj: true, keys: false }, src: { kind: "—", name: "—", cls: "", last: 0 },
+    show: { levels: true, zones: true, waves: true, proj: true, keys: false, liq: true }, src: { kind: "—", name: "—", cls: "", last: 0 },
     ws: null, wsTries: 0, poll: null, want: null, local: [], lastPx: null, sig: ""
   };
   try { var sv = JSON.parse(localStorage.getItem("show") || "null"); if (sv) Object.assign(S.show, sv); } catch (e) { /* تجاهل */ }
@@ -47,11 +47,13 @@
       layout: { background: { type: "solid", color: "#0e1626" }, textColor: "#94a3b8", fontSize: 12 },
       grid: { vertLines: { color: "#18233a" }, horzLines: { color: "#18233a" } },
       crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: "#1f2a3d", scaleMargins: { top: 0.08, bottom: 0.2 } },
+      rightPriceScale: { borderColor: "#1f2a3d", scaleMargins: { top: 0.08, bottom: 0.2 }, autoScale: true },
       timeScale: { borderColor: "#1f2a3d", timeVisible: true, secondsVisible: false, rightOffset: 8, tickMarkFormatter: tickFmt },
       localization: { timeFormatter: function (t) { return L.hm(t, true) + " (NY)"; }, priceFormatter: function (p) { return L.fmt(p, 2); } },
-      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }
+      kineticScroll: { mouse: true, touch: true },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true } }
     });
     S.candle = S.chart.addCandlestickSeries({
       upColor: "#10b981", downColor: "#ef4444", borderVisible: false, wickUpColor: "#10b981", wickDownColor: "#ef4444",
@@ -148,6 +150,49 @@
     S.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 14 });
   }
 
+  /* ───────────── ما يضيفه المستخدم: مناطق دعم/مقاومة وسيولة (تُحفظ على الجهاز) ───────────── */
+  function jget(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+  function jset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* تجاهل */ } }
+  S.my = jget("myzones", []);
+  S.liq = jget("liq", { call: [{}, {}, {}], put: [{}, {}, {}] });
+  function parseAmt(t) {
+    var m = /^\s*([\d.,]+)\s*([kmbKMB]?)/.exec(String(t || ""));
+    if (!m) return 0;
+    return parseFloat(m[1].replace(/,/g, "")) * ({ "": 1, K: 1e3, M: 1e6, B: 1e9 }[m[2].toUpperCase()]);
+  }
+  function addZone(kind) {
+    var a = prompt((kind === "s" ? "منطقة دعم (أخضر)" : "منطقة مقاومة (أحمر)") + "\nاكتب السعرين، مثال: 7200-7230");
+    if (!a) return;
+    var n = a.replace(/,/g, "").match(/\d+(\.\d+)?/g);
+    if (!n || n.length < 2) { note("اكتب سعرين مثل 7200-7230", 4000); return; }
+    var x = parseFloat(n[0]), y = parseFloat(n[1]);
+    S.my.push({ id: Date.now(), kind: kind, lo: Math.min(x, y), hi: Math.max(x, y) });
+    jset("myzones", S.my); renderMy(); S.sig = "";
+  }
+  function renderMy() {
+    $("myZones").innerHTML = S.my.length ? S.my.map(function (z) {
+      return "<li class='" + z.kind + "'><span>" + (z.kind === "s" ? "دعم" : "مقاومة") + " <b>" + L.fmt(z.lo) + " – " + L.fmt(z.hi) +
+        "</b></span><button data-id='" + z.id + "' aria-label='حذف'>×</button></li>";
+    }).join("") : "<li><span class='st mute'>ما أضفت مناطق بعد</span></li>";
+  }
+  function liqBars() {                                       // نحدّث أطوال الأعمدة فقط بدون إعادة بناء الحقول (حتى لا يضيع المؤشر)
+    var max = 0, bars = $("liq").querySelectorAll(".bar i"), k = 0;
+    ["call", "put"].forEach(function (s) { S.liq[s].forEach(function (r) { max = Math.max(max, parseAmt(r.v)); }); });
+    ["call", "put"].forEach(function (s) { S.liq[s].forEach(function (r) { bars[k++].style.width = (max ? Math.round(parseAmt(r.v) / max * 100) : 0) + "%"; }); });
+  }
+  function renderLiq() {
+    var box = $("liq"), max = 0;
+    ["call", "put"].forEach(function (s) { S.liq[s].forEach(function (r) { max = Math.max(max, parseAmt(r.v)); }); });
+    box.innerHTML = ["call", "put"].map(function (s) {
+      return "<div class='" + (s === "call" ? "c" : "p") + "'><h3>" + (s === "call" ? "أعلى 3 كول" : "أعلى 3 بوت") + "</h3>" +
+        S.liq[s].map(function (r, i) {
+          var w = max ? Math.round(parseAmt(r.v) / max * 100) : 0;
+          return "<div class='row'><input inputmode='decimal' placeholder='السترايك' data-s='" + s + "' data-i='" + i + "' data-f='k' value='" + esc(r.k || "") +
+            "'><input placeholder='230M' data-s='" + s + "' data-i='" + i + "' data-f='v' value='" + esc(r.v || "") + "'><div class='bar'><i style='width:" + w + "%'></i></div></div>";
+        }).join("") + "</div>";
+    }).join("");
+  }
+
   /* ───────────── مستويات البوت ───────────── */
   var COLORS = { stop: "#ef4444", trail: "#f59e0b", trigger: "#22d3ee", tp: "#cbd5e1" };
   function renderOverlays() {
@@ -160,6 +205,16 @@
       lv.levels.forEach(function (x) {
         var c = x.id === "TP1" || x.id === "TP2" ? "#60a5fa" : COLORS[x.role] || "#94a3b8";
         S.lines.push(S.candle.createPriceLine({ price: x.price, color: c, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: x.label }));
+      });
+    }
+    if (S.show.liq) {
+      ["call", "put"].forEach(function (side) {
+        S.liq[side].forEach(function (r) {
+          var k = parseFloat(String(r.k || "").replace(/,/g, ""));
+          if (!k) return;
+          S.lines.push(S.candle.createPriceLine({ price: k, color: side === "call" ? "#22c55e" : "#ef4444", lineWidth: 2, lineStyle: 3,
+            axisLabelVisible: true, title: (side === "call" ? "CALL " : "PUT ") + k + (r.v ? " · " + String(r.v).toUpperCase() : "") }));
+        });
       });
     }
     if (S.show.keys) {
@@ -202,18 +257,21 @@
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); S.sig = ""; }
       var vr = S.chart.timeScale().getVisibleLogicalRange();
       var y0 = S.candle.priceToCoordinate(7000);
-      var sig = [vr && vr.from, vr && vr.to, y0, S.tf, S.bars.length, S.show.zones].join("|");
+      var sig = [vr && vr.from, vr && vr.to, y0, S.tf, S.bars.length, S.show.zones, S.my.length, S.levels && S.levels.zones.length].join("|");
       if (sig !== S.sig) {
         S.sig = sig;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-        if (S.show.zones && S.levels) {
+        if (S.show.zones && (S.levels || S.my.length)) {
           var pa = S.chart.priceScale("right").width(), right = w - (pa || 56);
-          S.levels.zones.forEach(function (z) {
+          var allz = (S.levels ? S.levels.zones : []).concat(S.my.map(function (m) {
+            return { kind: m.kind === "s" ? "demand" : "supply", lo: m.lo, hi: m.hi, t0: 0, mine: true, label: m.kind === "s" ? "دعم (مضاف)" : "مقاومة (مضافة)" };
+          }));
+          allz.forEach(function (z) {
             var ya = S.candle.priceToCoordinate(z.hi), yb = S.candle.priceToCoordinate(z.lo);
             if (ya === null || yb === null) return;
-            var xs = S.chart.timeScale().timeToCoordinate(L.snap(S.bars.map(function (b) { return b.time; }), z.t0));
+            var xs = z.mine || !S.bars.length ? null : S.chart.timeScale().timeToCoordinate(L.snap(S.bars.map(function (b) { return b.time; }), z.t0));
             var x0 = xs === null ? 0 : Math.max(0, xs), supply = z.kind === "supply";
-            ctx.fillStyle = supply ? "rgba(239,68,68,.16)" : "rgba(34,197,94,.14)";
+            ctx.fillStyle = supply ? "rgba(239,68,68," + (z.mine ? ".24" : ".16") + ")" : "rgba(34,197,94," + (z.mine ? ".22" : ".14") + ")";
             ctx.strokeStyle = supply ? "rgba(239,68,68,.75)" : "rgba(34,197,94,.7)";
             ctx.lineWidth = 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
             ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "12px system-ui,Tahoma,sans-serif";
@@ -281,7 +339,7 @@
       var ch = (p / S.prevClose - 1) * 100, e = $("chg");
       e.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%"; e.className = "chg " + (ch >= 0 ? "up" : "down");
     }
-    if (prev !== null && S.levels) {                                   // اختراق مستوى بين تحديثين
+    if (prev !== null && S.levels && !S.backfill) {                                   // اختراق مستوى بين تحديثين
       S.levels.levels.forEach(function (x) {
         if ((prev < x.price && p >= x.price) || (prev > x.price && p <= x.price)) {
           S.local.unshift({ t: t || Date.now() / 1000, kind: "cross", text: "تم " + (p >= x.price ? "اختراق مستوى " : "كسر مستوى ") + x.id + " " + L.fmt(x.price) + (p >= x.price ? " صعوداً" : " هبوطاً") });
@@ -343,7 +401,9 @@
     var from = (S.bars.length ? S.bars[S.bars.length - 1].time : Date.now() / 1000 - 3600) - 3600;
     var iv = S.tf === "3m" ? "3m" : "5m";
     var apply = function (b) { var x = shifted(b, off); if (S.tf === "3m") onBar3(b); else onBar5(x); };
-    hlCandles(iv, Math.max(from, Date.now() / 1000 - 86400)).then(function (a) { a.forEach(apply); }).catch(function () { /* الاتصال الحي يكمل */ });
+    S.backfill = true;
+    hlCandles(iv, Math.max(from, Date.now() / 1000 - 86400)).then(function (a) { a.forEach(apply); S.backfill = false; S.lastPx = S.price; })
+      .catch(function () { S.backfill = false; });
     var ws;
     try { ws = new WebSocket(C.HL_WS); } catch (e) { return pollHL(apply, iv, name); }
     S.ws = ws;
@@ -423,7 +483,32 @@
   }
 
   /* ───────────── التشغيل ───────────── */
+  function zoom(f) {
+    var ts = S.chart.timeScale(), r = ts.getVisibleLogicalRange(); if (!r) return;
+    var span = (r.to - r.from) * f;
+    ts.setVisibleLogicalRange({ from: r.to - span, to: r.to });
+  }
   function bind() {
+    $("zin").onclick = function () { zoom(0.7); };
+    $("zout").onclick = function () { zoom(1.45); };
+    $("zfit").onclick = function () { S.chart.priceScale("right").applyOptions({ autoScale: true }); initialView(); };
+    $("zfull").onclick = function () {
+      var c = document.querySelector(".chartcard"), on = c.classList.toggle("full");
+      document.body.style.overflow = on ? "hidden" : ""; $("zfull").textContent = on ? "✕" : "⤢";
+      setTimeout(function () { S.sig = ""; }, 60);
+    };
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.querySelector(".chartcard.full")) $("zfull").onclick(); });
+    $("addSup").onclick = function () { addZone("s"); };
+    $("addRes").onclick = function () { addZone("r"); };
+    $("myZones").addEventListener("click", function (e) {
+      var id = e.target.dataset && e.target.dataset.id; if (!id) return;
+      S.my = S.my.filter(function (z) { return String(z.id) !== id; }); jset("myzones", S.my); renderMy(); S.sig = "";
+    });
+    $("liq").addEventListener("change", function (e) {
+      var d = e.target.dataset; if (!d || !d.s) return;
+      S.liq[d.s][+d.i][d.f] = e.target.value.trim(); jset("liq", S.liq); liqBars(); renderOverlays();
+    });
+    renderMy(); renderLiq();
     $("tfs").addEventListener("click", function (e) { var t = e.target.dataset && e.target.dataset.tf; if (t && t !== S.tf) { stopFeed(); S.want = null; loadTF(t, false); } });
     $("tog").addEventListener("click", function (e) {
       var k = e.target.dataset && e.target.dataset.k; if (!k) return;

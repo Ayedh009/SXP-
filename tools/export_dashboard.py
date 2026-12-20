@@ -179,7 +179,7 @@ def wave_pack(a, symbol, now, waves, waves_plan):
                 ladder=[dict(id=n, price=R2(p), note=d) for n, p, d in ladder(a, med)])
 
 
-def build_levels(api, bars5, daily, hourly, now, alerts):
+def build_levels(api, bars5, daily, hourly, now, alerts, extra=()):
     """يجمع كل ما يرسمه الموقع فوق الشارت. bars5 بمعيار SPX بصيغة waves (t,o,h,l,c)."""
     import waves
     import waves_plan
@@ -192,7 +192,7 @@ def build_levels(api, bars5, daily, hourly, now, alerts):
     main = packs[0] if packs else None
 
     zones = []
-    for src, bars in (("يومي", daily), ("ساعة", hourly)):
+    for src, bars in [("يومي", daily), ("ساعة", hourly)] + list(extra):
         if len(bars) < 30:
             continue
         for z in waves_plan.order_blocks(bars, price):
@@ -256,7 +256,8 @@ def export(api, out=OUT, now=None):
 
     done_daily = daily[:-1] if daily and daily[-1].t.date() == now.date() and now.time() < CLOSE and now.weekday() < 5 else daily
     bars5 = [b for b in comb["5m"] if int(b.t.timestamp()) % 300 == 0]
-    levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts())
+    levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts(),
+                          extra=[("4 ساعات", agg_4h(comb["1h"])), ("15 دقيقة", comb["15m"])])
     with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
         json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
     last = comb["5m"][-1] if comb["5m"] else None

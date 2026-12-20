@@ -53,3 +53,27 @@ h2{font-size:17px;margin:0 0 14px}
   h1{font-size:17px}
   .toolbar button{padding:6px 9px}
 }
+
+.ctl{position:absolute;right:62px;top:8px;display:flex;gap:4px;z-index:5;direction:ltr}
+.ctl button{width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:#16203a;color:#e5e7eb;font-size:17px;cursor:pointer;line-height:1}
+.ctl button:active{background:#243049}
+.chartcard.full{position:fixed;inset:0;z-index:50;border-radius:0;border:0;padding:8px;display:flex;flex-direction:column;background:var(--bg)}
+.chartcard.full .chartwrap{flex:1;height:auto}
+.liq{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.liq h3{margin:0 0 6px;font-size:13px}
+.liq .c h3{color:var(--green)}.liq .p h3{color:var(--red)}
+.liq .row{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:6px;position:relative}
+.liq input{width:100%;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:14px;padding:8px 6px;text-align:center;direction:ltr}
+.liq .bar{grid-column:1/3;height:4px;border-radius:3px;background:#1f2a3d;overflow:hidden}
+.liq .bar i{display:block;height:100%}
+.liq .c .bar i{background:var(--green)}.liq .p .bar i{background:var(--red)}
+.hint{display:block;color:var(--mute);font-size:11px;margin-top:8px;line-height:1.6}
+.zbtns{display:flex;gap:8px;margin-bottom:10px}
+.zbtns button{flex:1;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:13px;padding:9px 6px;cursor:pointer}
+.zbtns .sup{border-color:#1d4d36;color:#86efac}.zbtns .res{border-color:#5b2327;color:#fca5a5}
+.myz{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.myz li{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.myz li.s{border-right:3px solid var(--green)}.myz li.r{border-right:3px solid var(--red)}
+.myz b{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.myz button{background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
+@media (max-width:900px){.chartwrap{height:66vh}}
