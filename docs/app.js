@@ -348,7 +348,7 @@
         for (var i = 3; i < d.length; i += 4 * 37) if (d[i] > 0) px++;
         $("basis").textContent = "ZDBG drawn=" + (S.zdrawn || 0) + " pixels=" + px + " canvas=" + cv.width + "x" + cv.height + " css=" + cv.clientWidth + "x" + cv.clientHeight +
           " zones=" + (S.levels ? S.levels.zones.length : -1) + " bars=" + S.bars.length + " vr=" + JSON.stringify(S.chart.timeScale().getVisibleLogicalRange()) +
-          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
+          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " lastT=" + (S.bars.length ? new Date(S.bars[S.bars.length - 1].time * 1000).toISOString() : "-") + " xLast=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[S.bars.length - 1].time) : "-") + " xFirstVis=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[Math.max(0, Math.round((S.chart.timeScale().getVisibleLogicalRange() || {from: 0}).from))].time) : "-") + " tw=" + S.chart.timeScale().width() + " src=" + (S.yahoo ? "yahoo" : "hl") + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
       }
       requestAnimationFrame(frame);
     }
