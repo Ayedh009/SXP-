@@ -1,0 +1,447 @@
+/* لوحة تحكم بوت SPX 500: شارت TradingView Lightweight Charts + مخرجات البوت + مصدر لحظي (Yahoo أو Hyperliquid). */
+(function () {
+  "use strict";
+  var C = window.DASH_CONFIG, L = window.Lib, $ = function (id) { return document.getElementById(id); };
+  var TF_HL = { "3m": "3m", "5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1d" };
+  var COL = { "1H": "#22d3ee", "15m": "#f59e0b", "5m": "#a78bfa", "4h": "#34d399", "1d": "#f472b6" };
+  var S = {
+    tf: localStorage.getItem("tf") || "15m", chart: null, candle: null, vol: null, proj: null, lines: [], bars: [],
+    levels: null, meta: null, snap5: null, offset: null, price: null, prevClose: null, generated: 0,
+    show: { levels: true, zones: true, waves: true, proj: true, keys: false }, src: { kind: "—", name: "—", cls: "", last: 0 },
+    ws: null, wsTries: 0, poll: null, want: null, local: [], lastPx: null, sig: ""
+  };
+  try { var sv = JSON.parse(localStorage.getItem("show") || "null"); if (sv) Object.assign(S.show, sv); } catch (e) { /* تجاهل */ }
+
+  function note(t, ms) {
+    var m = $("msg"); m.textContent = t; m.style.display = t ? "block" : "none";
+    clearTimeout(note.t); if (t && ms) note.t = setTimeout(function () { m.style.display = "none"; }, ms);
+  }
+  function getJSON(url, opt) {
+    return fetch(url + (url.indexOf("?") < 0 ? "?" : "&") + "_=" + Date.now(), opt || {}).then(function (r) {
+      if (!r.ok) throw new Error(url + " " + r.status); return r.json();
+    });
+  }
+  function ensureLib() {
+    return new Promise(function (res, rej) {
+      if (window.LightweightCharts) return res();
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js";
+      s.onload = res; s.onerror = function () { rej(new Error("تعذر تحميل مكتبة الشارت")); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* ───────────── الشارت ───────────── */
+  function tickFmt(time, type) {
+    var t = L.ny(time), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    if (type === 0) return String(t.y);
+    if (type === 1) return ["", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][t.mo];
+    if (type === 2) return String(t.d);
+    return p(t.h) + ":" + p(t.mi);
+  }
+  function build() {
+    var LW = window.LightweightCharts;
+    var el = $("chart");
+    S.chart = LW.createChart(el, {
+      autoSize: true,
+      layout: { background: { type: "solid", color: "#0e1626" }, textColor: "#94a3b8", fontSize: 12 },
+      grid: { vertLines: { color: "#18233a" }, horzLines: { color: "#18233a" } },
+      crosshair: { mode: 0 },
+      rightPriceScale: { borderColor: "#1f2a3d", scaleMargins: { top: 0.08, bottom: 0.2 } },
+      timeScale: { borderColor: "#1f2a3d", timeVisible: true, secondsVisible: false, rightOffset: 8, tickMarkFormatter: tickFmt },
+      localization: { timeFormatter: function (t) { return L.hm(t, true) + " (NY)"; }, priceFormatter: function (p) { return L.fmt(p, 2); } },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }
+    });
+    S.candle = S.chart.addCandlestickSeries({
+      upColor: "#10b981", downColor: "#ef4444", borderVisible: false, wickUpColor: "#10b981", wickDownColor: "#ef4444",
+      priceLineColor: "#22c55e", priceLineStyle: 3
+    });
+    S.vol = S.chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
+    S.chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+    S.proj = S.chart.addLineSeries({ color: "#22d3ee", lineWidth: 2, lineStyle: 2, lastValueVisible: false, priceLineVisible: false,
+      crosshairMarkerVisible: false, pointMarkersVisible: true });
+    S.chart.subscribeCrosshairMove(function (p) {
+      var d = p && p.seriesData && p.seriesData.get(S.candle);
+      if (!d) { legend(S.bars[S.bars.length - 1]); return; }
+      legend(d);
+    });
+    window.addEventListener("resize", function () { S.sig = ""; });
+    zonesLoop();
+  }
+  function legend(b) {
+    if (!b) { $("legend").textContent = ""; return; }
+    $("legend").textContent = "O " + L.fmt(b.open) + "  H " + L.fmt(b.high) + "  L " + L.fmt(b.low) + "  C " + L.fmt(b.close);
+  }
+
+  /* ───────────── البيانات ───────────── */
+  function toBars(rows) {
+    var bars = new Array(rows.length), vols = new Array(rows.length);
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      bars[i] = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4], value: r[5] };
+      vols[i] = { time: r[0], value: r[5], color: r[4] >= r[1] ? "#10b98133" : "#ef444433" };
+    }
+    return { bars: bars, vols: vols };
+  }
+  function hlPost(body) {
+    return fetch(C.HL_REST, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error("HL " + r.status); return r.json(); });
+  }
+  function hlCandles(interval, startSec) {
+    return hlPost({ type: "candleSnapshot", req: { coin: C.HL_COIN, interval: interval, startTime: Math.floor(startSec * 1000),
+      endTime: Date.now() } }).then(function (a) {
+      return a.map(function (x) {
+        return { time: Math.floor(x.t / 1000), open: +x.o, high: +x.h, low: +x.l, close: +x.c, value: +x.v };
+      });
+    });
+  }
+  function shifted(b, off) {
+    return { time: b.time, open: b.open + off, high: b.high + off, low: b.low + off, close: b.close + off, value: b.value };
+  }
+  /* فرق Hyperliquid عن معيار SPX: نقارن آخر شموع 5 دقائق مشتركة مع لقطة المصدّر (نفس طريقة البوت). */
+  function computeOffset() {
+    return (S.snap5 ? Promise.resolve() : loadSnap5()).then(function () {
+      var snap = S.snap5;
+      if (!snap || !snap.length) return null;
+      return hlCandles("5m", snap[snap.length - 1].time - 4 * 3600).then(function (hl) {
+        var off = L.offset(snap, hl);
+        S.offset = off;
+        return off;
+      });
+    }).catch(function () { S.offset = null; return null; });
+  }
+  function loadSnap5() {
+    return getJSON(C.DATA_URL + "candles_5m.json").then(function (d) {
+      S.snap5 = d.bars.map(function (r) { return { time: r[0], close: r[4] }; });
+    });
+  }
+
+  function loadTF(tf, keepView) {
+    S.tf = tf; localStorage.setItem("tf", tf);
+    $("tfName").textContent = tf === "1h" ? "1H" : tf === "4h" ? "4H" : tf === "1d" ? "1D" : tf;
+    [].forEach.call($("tfs").children, function (b) { b.classList.toggle("on", b.dataset.tf === tf); });
+    var p;
+    if (tf === "3m") {
+      p = computeOffset().then(function (off) {
+        if (off === null) throw new Error("no offset");
+        return hlCandles("3m", Date.now() / 1000 - 9 * 86400).then(function (a) {
+          return a.map(function (b) { var x = shifted(b, off); x.value = 0; return [x.time, x.open, x.high, x.low, x.close, 0]; });
+        });
+      }).catch(function () { note("إطار 3 دقائق يحتاج Hyperliquid وتعذر الوصول له الآن", 6000); return []; });
+    } else {
+      p = getJSON(C.DATA_URL + "candles_" + tf + ".json").then(function (d) { return d.bars; });
+    }
+    return p.then(function (rows) {
+      var r = toBars(rows); S.bars = r.bars;
+      var range = keepView ? S.chart.timeScale().getVisibleLogicalRange() : null;
+      S.candle.setData(S.bars); S.vol.setData(r.vols);
+      if (range) S.chart.timeScale().setVisibleLogicalRange(range); else initialView();
+      legend(S.bars[S.bars.length - 1]);
+      renderOverlays();
+      if (S.bars.length && !S.price) setPrice(S.bars[S.bars.length - 1].close, S.bars[S.bars.length - 1].time);
+      startFeed(true);
+    }).catch(function (e) { note("تعذر تحميل بيانات " + tf + ": " + e.message, 8000); });
+  }
+  function initialView() {
+    var n = S.bars.length, show = { "3m": 160, "5m": 160, "15m": 130, "1h": 110, "4h": 100, "1d": 120 }[S.tf] || 120;
+    S.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 14 });
+  }
+
+  /* ───────────── مستويات البوت ───────────── */
+  var COLORS = { stop: "#ef4444", trail: "#f59e0b", trigger: "#22d3ee", tp: "#cbd5e1" };
+  function renderOverlays() {
+    S.lines.forEach(function (l) { S.candle.removePriceLine(l); }); S.lines = [];
+    var lv = S.levels;
+    S.candle.setMarkers([]); S.proj.setData([]);
+    S.sig = "";
+    if (!lv) return;
+    if (S.show.levels) {
+      lv.levels.forEach(function (x) {
+        var c = x.id === "TP1" || x.id === "TP2" ? "#60a5fa" : COLORS[x.role] || "#94a3b8";
+        S.lines.push(S.candle.createPriceLine({ price: x.price, color: c, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: x.label }));
+      });
+    }
+    if (S.show.keys) {
+      lv.keys.forEach(function (k) {
+        S.lines.push(S.candle.createPriceLine({ price: k.price, color: "#64748b", lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: k.id }));
+      });
+    }
+    if (S.show.waves && S.bars.length) {
+      var times = S.bars.map(function (b) { return b.time; }), mk = [];
+      lv.waves.forEach(function (w) {
+        var col = COL[w.frame] || "#e2e8f0";
+        w.pts.forEach(function (p) {
+          mk.push({ time: L.snap(times, p.t), position: p.hi ? "aboveBar" : "belowBar", color: col, shape: "circle", text: p.n, size: 1 });
+        });
+      });
+      var top = lv.waves[0];
+      if (top) {
+        mk.push({ time: times[times.length - 1], position: top.side > 0 ? "belowBar" : "aboveBar", color: top.side > 0 ? "#22c55e" : "#ef4444",
+          shape: top.side > 0 ? "arrowUp" : "arrowDown", text: "✈ " + ({ W3: "موجة 3", W5: "موجة 5", C: "موجة C" }[top.kind]) });
+      }
+      mk.sort(function (a, b) { return a.time - b.time; });
+      S.candle.setMarkers(mk);
+    }
+    if (S.show.proj && lv.waves[0]) {
+      var w = lv.waves[0], pts = [], last = w.pts[w.pts.length - 1];
+      pts.push({ time: last.t, value: last.p });
+      w.proj.forEach(function (p) { pts.push({ time: p.t, value: p.p }); });
+      pts = pts.filter(function (p, i) { return i === 0 || p.time > pts[i - 1].time; });
+      S.proj.applyOptions({ color: COL[w.frame] || "#22d3ee" });
+      S.proj.setData(pts);
+    }
+    renderPanel();
+  }
+
+  /* مناطق العرض والطلب: مستطيلات على كانفس فوق الشارت */
+  function zonesLoop() {
+    var cv = $("zones"), ctx = cv.getContext("2d");
+    function frame() {
+      var w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); S.sig = ""; }
+      var vr = S.chart.timeScale().getVisibleLogicalRange();
+      var y0 = S.candle.priceToCoordinate(7000);
+      var sig = [vr && vr.from, vr && vr.to, y0, S.tf, S.bars.length, S.show.zones].join("|");
+      if (sig !== S.sig) {
+        S.sig = sig;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+        if (S.show.zones && S.levels) {
+          var pa = S.chart.priceScale("right").width(), right = w - (pa || 56);
+          S.levels.zones.forEach(function (z) {
+            var ya = S.candle.priceToCoordinate(z.hi), yb = S.candle.priceToCoordinate(z.lo);
+            if (ya === null || yb === null) return;
+            var xs = S.chart.timeScale().timeToCoordinate(L.snap(S.bars.map(function (b) { return b.time; }), z.t0));
+            var x0 = xs === null ? 0 : Math.max(0, xs), supply = z.kind === "supply";
+            ctx.fillStyle = supply ? "rgba(239,68,68,.16)" : "rgba(34,197,94,.14)";
+            ctx.strokeStyle = supply ? "rgba(239,68,68,.75)" : "rgba(34,197,94,.7)";
+            ctx.lineWidth = 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
+            ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "12px system-ui,Tahoma,sans-serif";
+            ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
+            ctx.fillText(z.label, x0 + (right - x0) / 2, ya + (yb - ya) / 2);
+          });
+        }
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ───────────── اللوحة الجانبية ───────────── */
+  var ICON = { armed: "✈️", cancel: "🚫", entry: "🎯", exit: "🏁", cross: "✓", info: "ⓘ" };
+  function renderPanel() {
+    var lv = S.levels, px = S.price;
+    if (!lv) return;
+    var tr = $("trend"); tr.className = "pill" + (lv.trend.dir < 0 ? " down" : lv.trend.dir === 0 ? " flat" : "");
+    tr.textContent = (lv.trend.dir > 0 ? "↗ " : lv.trend.dir < 0 ? "↘ " : "↔ ") + "الاتجاه العام: " + lv.trend.label;
+    tr.title = lv.trend.detail || "";
+    $("signal").textContent = lv.signal.text;
+    var w = lv.waves[0], more = [];
+    if (w) {
+      more.push("الفريم: " + w.frame + " | العائد/المخاطرة (هدف الوسيط): " +
+        (w.median ? L.fmt(Math.abs(w.median - w.level) / Math.max(Math.abs(w.level - w.stop), 1e-9), 1) : "—") +
+        " | (الهدف الممتد): " + L.fmt(w.rr, 1));
+      if (w.htf) more.push(w.htf);
+      if (w.internal === "fail") more.push("⚠️ التركيب الداخلي يخالف القواعد (علامة فقط)");
+    }
+    $("signalMore").innerHTML = more.map(function (m) { return "<div>" + esc(m) + "</div>"; }).join("");
+
+    var rows = [], side = w ? w.side : 1, get = function (id) { return lv.levels.filter(function (x) { return x.id === id; })[0]; };
+    var tps = lv.levels.filter(function (x) { return x.role === "tp"; });
+    var tp2 = get("TP2") || tps[0], tpm = tps[tps.length - 1];
+    if (tp2) rows.push(["الهدف المتوقع (" + tp2.id + ")", tp2.price, L.levelState("tp", tp2.price, px, side), tp2.label.split(" : ")[1]]);
+    if (tpm && tpm !== tp2) rows.push(["الهدف الأقصى (" + tpm.id + ")", tpm.price, px !== null && (side > 0 ? px >= tpm.price : px <= tpm.price) ? { t: "تحقق", c: "ok" } : { t: "مراقب", c: "warn" }, tpm.label.split(" : ")[1]]);
+    var tl = get("TRAIL"), st = get("STOP"), tg = get("TRIGGER");
+    if (tg) rows.push(["نقطة الدخول (TRIGGER)", tg.price, L.levelState("trigger", tg.price, px, side), "إغلاق " + (side > 0 ? "فوق" : "تحت")]);
+    if (tl) rows.push(["مستوى " + (side > 0 ? "الدعم" : "المقاومة") + " الحرج (TRAIL)", tl.price, L.levelState("trail", tl.price, px, side), ""]);
+    if (st) rows.push(["وقف الخسارة (STOP)", st.price, L.levelState("stop", st.price, px, side), ""]);
+    var m = L.market(Date.now() / 1000);
+    var ms = { rth: ["مفتوح", "ok", "الجلسة الرسمية"], eth: ["ليلي", "warn", "عقود ES"], closed: ["مغلق", "mute", "السوق مغلق"], "break": ["استراحة", "mute", ""] }[m.state];
+    var html = rows.map(function (r) {
+      return "<tr><td>" + esc(r[0]) + (r[3] ? "<small>" + esc(r[3]) + "</small>" : "") + "</td><td>" + L.fmt(r[1]) +
+        "</td><td class='st " + r[2].c + "'>" + (r[2].c === "ok" ? "● " : "") + r[2].t + "</td></tr>";
+    }).join("");
+    html += "<tr><td>حالة الجلسة</td><td>—</td><td class='st " + ms[1] + "'>" + ms[0] + "<small>" + ms[2] + "</small></td></tr>";
+    if (!rows.length) html = "<tr><td colspan=3 class='st mute'>لا يوجد نموذج جاهز حالياً؛ المستويات الرئيسية متاحة بزر «أعلى/أدنى».</td></tr>" + html;
+    $("rows").innerHTML = html;
+
+    var items = S.local.concat((lv.alerts || []).map(function (a) { return { t: Date.parse(a.t) / 1000, kind: a.kind, text: a.text }; }))
+      .sort(function (a, b) { return b.t - a.t; }).slice(0, 8);
+    $("alerts").innerHTML = items.length ? items.map(function (a) {
+      return "<li><span>" + (ICON[a.kind] || ICON.info) + "</span><div>" + esc(a.text) + "<span class='t'>" + L.hm(a.t, true) + " NY</span></div></li>";
+    }).join("") : "<li class='empty'>لا توجد تنبيهات حديثة</li>";
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  function setPrice(p, t) {
+    var prev = S.lastPx;
+    S.price = p; S.lastPx = p;
+    $("px").textContent = L.fmt(p);
+    if (S.prevClose) {
+      var ch = (p / S.prevClose - 1) * 100, e = $("chg");
+      e.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%"; e.className = "chg " + (ch >= 0 ? "up" : "down");
+    }
+    if (prev !== null && S.levels) {                                   // اختراق مستوى بين تحديثين
+      S.levels.levels.forEach(function (x) {
+        if ((prev < x.price && p >= x.price) || (prev > x.price && p <= x.price)) {
+          S.local.unshift({ t: t || Date.now() / 1000, kind: "cross", text: "تم " + (p >= x.price ? "اختراق مستوى " : "كسر مستوى ") + x.id + " " + L.fmt(x.price) + (p >= x.price ? " صعوداً" : " هبوطاً") });
+          S.local = S.local.slice(0, 6);
+        }
+      });
+    }
+    clearTimeout(setPrice.t); setPrice.t = setTimeout(renderPanel, 250);
+  }
+
+  /* ───────────── المصادر اللحظية ───────────── */
+  function setSrc(kind, name, cls) {
+    S.src.kind = kind; S.src.name = name;
+    var e = $("src"); e.className = "badge " + (cls || ""); e.lastChild.textContent = name;
+  }
+  function onBar5(b) {                                             // شمعة 5 دقائق بمعيار SPX
+    S.src.last = Date.now();
+    setPrice(b.close, b.time);
+    if (S.tf === "3m") return;
+    var bar = L.merge(S.bars, S.tf, b);
+    if (bar) S.candle.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+  }
+  function onBar3(b) {
+    S.src.last = Date.now(); setPrice(b.close, b.time);
+    var x = shifted(b, S.offset || 0), last = S.bars[S.bars.length - 1];
+    if (last && last.time === x.time) { last.high = Math.max(last.high, x.high); last.low = Math.min(last.low, x.low); last.close = x.close; S.candle.update(last); }
+    else if (!last || x.time > last.time) { x.value = 0; S.bars.push(x); S.candle.update(x); }
+  }
+  function stopFeed() {
+    if (S.ws) { try { S.ws.onclose = null; S.ws.close(); } catch (e) { /* تجاهل */ } S.ws = null; }
+    clearInterval(S.poll); S.poll = null;
+  }
+  function wantSource() {
+    var m = L.market(Date.now() / 1000);
+    if (m.state === "rth" && S.yahoo !== false && (C.PROXY_URL || S.yahoo === true)) return "yahoo";
+    return "hl";
+  }
+  function startFeed(force) {
+    var want = wantSource();
+    if (!force && want === S.want && (S.ws || S.poll)) return;
+    stopFeed(); S.want = want;
+    var m = L.market(Date.now() / 1000);
+    if (want === "yahoo") return startYahoo();
+    computeOffset().then(function (off) {
+      if (off === null && S.tf !== "3m") {
+        // بدون فرق ثابت ما نخلط أسعار Hyperliquid مع شموع SPX
+        setSrc("none", "التحديث اللحظي متوقف (لا توجد شموع مشتركة)", "bad");
+        if (S.offsetWarned !== true) { note("تعذر ضبط فرق السعر مع Hyperliquid؛ يبقى الشارت على آخر لقطة", 8000); S.offsetWarned = true; }
+        return;
+      }
+      S.offsetWarned = false;
+      $("basis").textContent = "فرق Hyperliquid عن SPX: " + L.fmt(off, 1);
+      startHL(off || 0, m);
+    });
+  }
+  function startHL(off, m) {
+    var name = "Hyperliquid 24/7" + (m.state === "rth" && !C.PROXY_URL ? " (بدل Yahoo: بدون وسيط)" : "");
+    setSrc("hl", name + " — يتصل…", "warn");
+    var from = (S.bars.length ? S.bars[S.bars.length - 1].time : Date.now() / 1000 - 3600) - 3600;
+    var iv = S.tf === "3m" ? "3m" : "5m";
+    var apply = function (b) { var x = shifted(b, off); if (S.tf === "3m") onBar3(b); else onBar5(x); };
+    hlCandles(iv, Math.max(from, Date.now() / 1000 - 86400)).then(function (a) { a.forEach(apply); }).catch(function () { /* الاتصال الحي يكمل */ });
+    var ws;
+    try { ws = new WebSocket(C.HL_WS); } catch (e) { return pollHL(apply, iv, name); }
+    S.ws = ws;
+    ws.onopen = function () {
+      S.wsTries = 0; setSrc("hl", name + " — لحظي", "ok");
+      ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: C.HL_COIN, interval: iv } }));
+    };
+    ws.onmessage = function (ev) {
+      try {
+        var d = JSON.parse(ev.data);
+        if (d.channel === "candle" && d.data) {
+          var x = d.data; apply({ time: Math.floor(x.t / 1000), open: +x.o, high: +x.h, low: +x.l, close: +x.c, value: +x.v });
+          setSrc("hl", name + " — لحظي", "ok");
+        }
+      } catch (e) { /* رسالة غير مفهومة */ }
+    };
+    ws.onclose = function () {
+      S.ws = null;
+      if (++S.wsTries > 3) return pollHL(apply, iv, name);
+      setSrc("hl", name + " — إعادة اتصال…", "warn");
+      setTimeout(function () { startFeed(true); }, Math.min(2000 * S.wsTries, 8000));
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) { /* تجاهل */ } };
+  }
+  function pollHL(apply, iv, name) {
+    setSrc("hl", name + " — تحديث كل 5 ث", "warn");
+    clearInterval(S.poll);
+    S.poll = setInterval(function () {
+      hlCandles(iv, Date.now() / 1000 - 900).then(function (a) { a.forEach(apply); setSrc("hl", name + " — تحديث كل 5 ث", "ok"); })
+        .catch(function () { setSrc("hl", name + " — انقطع", "bad"); });
+    }, 5000);
+  }
+  function startYahoo() {
+    var base = (C.PROXY_URL || "").replace(/\/$/, "");
+    var url = (base || "https://query1.finance.yahoo.com") + (base ? "/chart" : "/v8/finance/chart/%5EGSPC") +
+      (base ? "?symbol=%5EGSPC&interval=1m&range=1d" : "?interval=1m&range=1d");
+    var tick = function () {
+      fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (j) {
+        var r0 = j.chart.result[0], ts = r0.timestamp || [], q = r0.indicators.quote[0], buckets = {};
+        for (var i = Math.max(0, ts.length - 12); i < ts.length; i++) {
+          if (q.close[i] === null) continue;
+          var t5 = L.bucket("5m", ts[i]), b = buckets[t5];
+          if (!b) buckets[t5] = { time: t5, open: q.open[i], high: q.high[i], low: q.low[i], close: q.close[i], value: q.volume[i] || 0 };
+          else { b.high = Math.max(b.high, q.high[i]); b.low = Math.min(b.low, q.low[i]); b.close = q.close[i]; }
+        }
+        Object.keys(buckets).sort().forEach(function (k) { onBar5(buckets[k]); });
+        S.yahoo = true; setSrc("yahoo", "Yahoo Finance — لحظي", "ok");
+      }).catch(function () {
+        S.yahoo = false; stopFeed(); S.want = null;
+        note("Yahoo غير متاح من المتصفح (CORS)، تم التحويل إلى Hyperliquid. اضبط PROXY_URL في config.js لتفعيل Yahoo.", 9000);
+        startFeed(true);
+      });
+    };
+    setSrc("yahoo", "Yahoo Finance — يتصل…", "warn");
+    tick(); S.poll = setInterval(tick, 5000);
+  }
+
+  /* ───────────── التحديث الدوري ───────────── */
+  function refreshStatic(first) {
+    return Promise.all([getJSON(C.DATA_URL + "levels.json"), getJSON(C.DATA_URL + "meta.json"), getJSON(C.DATA_URL + "candles_1d.json")])
+      .then(function (r) {
+        S.levels = r[0]; S.meta = r[1];
+        var d = r[2].bars; if (d.length >= 2) { var l = d[d.length - 1], today = L.ny(Date.now() / 1000).date; S.prevClose = L.ny(l[0]).date === today && L.market(Date.now() / 1000).open ? d[d.length - 2][4] : d[d.length - 1][4]; }
+        $("gen").textContent = "آخر تصدير للبوت: " + L.hm(S.meta.generated, true) + " NY" + (S.meta.basis ? " | أساس ES−SPX: " + L.fmt(S.meta.basis, 1) : "");
+        var changed = S.generated !== S.meta.generated; S.generated = S.meta.generated;
+        if (changed) S.snap5 = null;                                   // لقطة جديدة: نعيد حساب الفرق
+        if (!first && changed) return loadTF(S.tf, true);
+        renderOverlays();
+      }).catch(function (e) { note("تعذر تحميل مخرجات البوت: " + e.message, 8000); });
+  }
+  function clock() {
+    var m = L.market(Date.now() / 1000), e = $("mkt");
+    var t = { rth: ["السوق مفتوح (الجلسة الرسمية)", "ok"], eth: ["السوق مغلق (جلسة ليلية: عقود ES)", "warn"], closed: ["السوق مغلق (عطلة)", ""], "break": ["استراحة العقود", ""] }[m.state];
+    e.className = "badge " + t[1]; e.lastChild.textContent = t[0];
+    if (S.src.last && Date.now() - S.src.last > 90000 && S.src.kind === "hl" && S.want === "hl" && L.market(Date.now() / 1000).state !== "closed") setSrc("hl", S.src.name.split(" — ")[0] + " — بدون تحديث", "warn");
+    var w = wantSource(); if (w !== S.want) startFeed(true);
+  }
+
+  /* ───────────── التشغيل ───────────── */
+  function bind() {
+    $("tfs").addEventListener("click", function (e) { var t = e.target.dataset && e.target.dataset.tf; if (t && t !== S.tf) { stopFeed(); S.want = null; loadTF(t, false); } });
+    $("tog").addEventListener("click", function (e) {
+      var k = e.target.dataset && e.target.dataset.k; if (!k) return;
+      S.show[k] = !S.show[k]; e.target.classList.toggle("on", S.show[k]);
+      localStorage.setItem("show", JSON.stringify(S.show)); renderOverlays();
+    });
+    [].forEach.call($("tog").children, function (b) { b.classList.toggle("on", !!S.show[b.dataset.k]); });
+  }
+  function boot() {
+    ensureLib().then(function () {
+      build(); bind();
+      return refreshStatic(true);
+    }).then(function () { return loadTF(S.tf, false); }).then(function () {
+      clock(); setInterval(clock, 15000);
+      setInterval(function () { refreshStatic(false); }, (C.REFRESH_SECONDS || 120) * 1000);
+    }).catch(function (e) { note(String(e.message || e), 10000); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () { /* اختياري */ });
+  }
+  window.__dash = S;
+  boot();
+})();

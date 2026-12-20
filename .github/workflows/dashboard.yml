@@ -1,0 +1,83 @@
+name: Dashboard
+
+# يبني لوحة الويب (docs/) ويبدّل بياناتها كل 10 دقائق وينشرها على GitHub Pages بدون أي commit.
+# تفعيل لمرة واحدة: Settings > Pages > Source = GitHub Actions.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - tools/export_dashboard.py
+      - bots/waves.py
+      - bots/waves_plan.py
+      - bots/waves_rules.py
+      - .github/workflows/dashboard.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: dashboard-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt
+
+      - name: اختبارات (بايثون + جافاسكربت)
+        run: |
+          python -m unittest discover -s tests
+          python tools/export_selftest.py /tmp/dash_test
+          node tests/dashboard_lib_test.js /tmp/dash_test
+
+      - name: تصدير بيانات البوت
+        run: python tools/export_dashboard.py
+
+      - name: مكتبة الشارت (نسخة ثابتة محلية)
+        run: |
+          mkdir -p docs/vendor /tmp/lw && cd /tmp/lw
+          npm pack lightweight-charts@4.2.3 --silent
+          tar xzf lightweight-charts-4.2.3.tgz
+          cp package/dist/lightweight-charts.standalone.production.js "$GITHUB_WORKSPACE/docs/vendor/"
+
+      - name: فحص الإخراج
+        run: |
+          ls -la docs/data docs/vendor
+          python - <<'PY'
+          import json
+          m = json.load(open("docs/data/meta.json"))
+          lv = json.load(open("docs/data/levels.json"))
+          assert m["counts"]["15m"] > 100 and m["counts"]["1d"] > 100, m
+          print("counts", m["counts"], "| waves", len(lv["waves"]), "| zones", len(lv["zones"]), "| levels", len(lv["levels"]))
+          PY
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

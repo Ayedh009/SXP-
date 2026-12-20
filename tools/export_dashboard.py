@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""يصدّر بيانات لوحة الويب (docs/) من نفس محرك البوت:
+
+  docs/data/candles_<tf>.json   شموع 5m 15m 1h 4h 1d بمعيار SPX (RTH من SPX، وخارجه من ES بعد طرح الأساس)
+  docs/data/levels.json         المستويات، المناطق، ترقيم الموجات والإسقاط، الاتجاه، الإشارة، التنبيهات
+  docs/data/meta.json           وقت التصدير وحالة السوق
+
+الأساس (ES − SPX) يُحسب لكل يوم من آخر 12 شمعة 5 دقائق في الجلسة، ويُطبق على شموع الليل التالية له،
+فما تقفز الشموع بين النهار والليل. المستويات كلها بأسعار SPX المرجعية.
+"""
+import json
+import os
+import statistics
+import sys
+from bisect import bisect_right
+from datetime import date, datetime, time as dtime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bots"))
+NY = ZoneInfo("America/New_York")
+OUT = os.getenv("DASH_OUT", os.path.join(ROOT, "docs", "data"))
+FRAMES = {"5m": 5, "15m": 15, "1h": 60}
+TF_RANGE = {"5m": "60d", "15m": "60d", "1h": "6mo"}
+KEEP = {"5m": 4500, "15m": 4500, "1h": 3000, "4h": 1500, "1d": 520}     # أقصى عدد شموع في الملف
+OPEN, CLOSE = dtime(9, 30), dtime(16, 0)
+R2 = lambda x: round(float(x), 2)
+
+
+# ───────────────────────── الشموع ─────────────────────────
+def overlaps_rth(t, minutes):
+    """هل الشمعة (بداية t، مدتها minutes) تلمس جلسة الأسهم 9:30–16:00 في يوم عمل؟"""
+    if t.weekday() >= 5:
+        return False
+    end = t + timedelta(minutes=minutes)
+    return t.time() < CLOSE and (end.time() > OPEN or end.date() > t.date())
+
+
+def basis_map(spx5, es5):
+    """date -> متوسط (ES − SPX) لآخر 12 شمعة مشتركة في جلسة ذلك اليوم."""
+    spx = {c.t: c.c for c in spx5 if OPEN <= c.t.time() < CLOSE}
+    by_day = {}
+    for c in es5:
+        if c.t in spx:
+            by_day.setdefault(c.t.date(), []).append(c.c - spx[c.t])
+    return {d: statistics.median(v[-12:]) for d, v in by_day.items() if len(v) >= 3}
+
+
+def combine(spx, es, minutes, basis):
+    """شموع SPX في الجلسة + شموع ES خارجها (بعد طرح أساس آخر جلسة سبقتها)."""
+    days = sorted(basis)
+    out = {c.t: SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v) for c in spx}
+    for c in es:
+        if c.t in out or overlaps_rth(c.t, minutes) or not days:
+            continue
+        dmax = c.t.date() if c.t.time() >= CLOSE else c.t.date() - timedelta(days=1)
+        k = bisect_right(days, dmax) - 1
+        if k < 0:
+            continue
+        b = basis[days[k]]
+        out[c.t] = SimpleNamespace(t=c.t, o=c.o - b, h=c.h - b, l=c.l - b, c=c.c - b, v=0)
+    return [out[t] for t in sorted(out)]
+
+
+_BOUNDS = [(2, 0), (6, 0), (9, 30), (13, 30), (16, 0), (18, 0), (22, 0)]
+
+
+def agg_4h(bars):
+    """شموع 4 ساعات: 18-22 و22-02 و02-06 و06-9:30 ثم 9:30-13:30 و13:30-16:00."""
+    out, key = [], None
+    for c in bars:
+        cands = []
+        for off in (0, -1):
+            d = c.t.date() + timedelta(days=off)
+            cands += [datetime(d.year, d.month, d.day, h, m, tzinfo=NY) for h, m in _BOUNDS]
+        start = max(x for x in cands if x <= c.t)
+        if start != key:
+            out.append(SimpleNamespace(t=start, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v))
+            key = start
+        else:
+            b = out[-1]
+            b.h, b.l, b.c, b.v = max(b.h, c.h), min(b.l, c.l), c.c, b.v + c.v
+    return out
+
+
+def rows(bars, tf):
+    return [[int(b.t.timestamp()), R2(b.o), R2(b.h), R2(b.l), R2(b.c), int(b.v or 0)] for b in bars[-KEEP[tf]:]]
+
+
+# ───────────────────────── المستويات ─────────────────────────
+def ema(vals, n):
+    k, e = 2 / (n + 1), vals[0]
+    for v in vals[1:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def trend_of(daily):
+    """الاتجاه العام من اليومي: EMA20 مقابل EMA50 وموقع السعر منهما."""
+    cl = [b.c for b in daily]
+    if len(cl) < 55:
+        return dict(label="غير محدد", detail="بيانات يومية قليلة", dir=0)
+    e20, e50, px = ema(cl[-120:], 20), ema(cl[-120:], 50), cl[-1]
+    if e20 > e50:
+        up = px >= e20
+        return dict(label="صاعد" if up else "صاعد (تصحيحي)", dir=1,
+                    detail=f"EMA20 {e20:,.0f} فوق EMA50 {e50:,.0f}، والسعر {'فوق' if up else 'تحت'} EMA20")
+    if e20 < e50:
+        dn = px <= e20
+        return dict(label="هابط" if dn else "هابط (ارتدادي)", dir=-1,
+                    detail=f"EMA20 {e20:,.0f} تحت EMA50 {e50:,.0f}، والسعر {'تحت' if dn else 'فوق'} EMA20")
+    return dict(label="متذبذب", detail="EMA20 و EMA50 متقاربان", dir=0)
+
+
+def key_levels(daily):
+    """أعلى/أدنى أمس والأسبوع الماضي وأعلى/أدنى الشهر الماضي."""
+    out = []
+    if len(daily) < 3:
+        return out
+    last = daily[-1].t.date()
+    done = [b for b in daily if b.t.date() < last] or daily[:-1]
+    y = done[-1]
+    out += [("PDH", "أعلى أمس", y.h), ("PDL", "أدنى أمس", y.l)]
+    mon = last - timedelta(days=last.weekday())
+    pw = [b for b in daily if mon - timedelta(days=7) <= b.t.date() < mon]
+    if pw:
+        out += [("PWH", "أعلى الأسبوع الماضي", max(b.h for b in pw)), ("PWL", "أدنى الأسبوع الماضي", min(b.l for b in pw))]
+    first = last.replace(day=1)
+    pm_end = first - timedelta(days=1)
+    pm = [b for b in daily if b.t.date().year == pm_end.year and b.t.date().month == pm_end.month]
+    if pm:
+        out += [("PMH", "أعلى الشهر الماضي", max(b.h for b in pm)), ("PML", "أدنى الشهر الماضي", min(b.l for b in pm))]
+    return [dict(id=i, label=l, price=R2(p)) for i, l, p in out]
+
+
+def ladder(a, med):
+    """سلم الأهداف من النموذج الجاهز a: [(اسم، سعر، وصف)] باتجاه الصفقة. med = هدف وسيط التاريخ لموجة 3."""
+    t, kind = a["side"], a["kind"]
+    x = [t * q.p for q in a["piv"]]
+    if kind == "W3":
+        base, w1 = x[2], x[1] - x[0]
+        steps = [("TP1", base + 1.0 * w1, "1.0× الموجة 1"),
+                 ("TP2", t * med if med is not None else base + 1.272 * w1,
+                  "وسيط التاريخ" if med is not None else "1.272×"),
+                 ("TP3", base + 1.618 * w1, "1.618×"), ("TP4", base + 2.618 * w1, "2.618×")]
+    elif kind == "W5":
+        base, w1 = x[4], x[1] - x[0]
+        steps = [("TP1", base + 0.618 * w1, "0.618× الموجة 1"), ("TP2", base + 1.0 * w1, "تساوي الموجة 1"),
+                 ("TP3", base + 1.618 * w1, "امتداد 1.618×"), ("TP4", base + 2.618 * w1, "امتداد 2.618×")]
+    else:
+        steps = [("TP2", t * a["target"], "هدف موجة C")]
+    cur = t * a["level"]
+    ahead = sorted((p, d) for _, p, d in steps if p > cur)           # الأقرب أولاً، فالأرقام TP1..TP4 تصاعدية دائماً
+    return [(f"TP{k + 1}", t * p, d) for k, (p, d) in enumerate(ahead)]
+
+
+def wave_pack(a, symbol, now, waves, waves_plan):
+    """نموذج جاهز واحد بصيغة JSON: نقاط معدودة، إسقاط، مستويات."""
+    series, frame = a["series"], a["frame"]
+    names = {"W3": "012", "W5": "01234", "C": ["0", "1", "2", "3", "4", "5", "A", "B"]}[a["kind"]]
+    pts = []
+    for q, nm in zip(a["piv"], names):
+        i = min(max(q.i, 0), len(series) - 1)
+        pts.append(dict(t=int(series[i].t.timestamp()), p=R2(q.p), n=str(nm), hi=q.s > 0))
+    proj = []
+    try:
+        _, pp = waves_plan.enrich(a, symbol, now)
+        for p in pp:
+            proj.append(dict(t=int(p["t"].replace(tzinfo=NY).timestamp() if p["t"].tzinfo is None else p["t"].timestamp()),
+                             p=R2(p["price"]), n=p["name"], lo=R2(p["plo"]), hi=R2(p["phi"])))
+    except Exception as e:                                  # الإسقاط زيادة، ما نوقف التصدير عليه
+        print("project:", type(e).__name__, e)
+    med = waves.median_target(a)
+    return dict(frame=waves.LABEL_EN.get(frame, str(frame)), kind=a["kind"], side=a["side"], quality=a.get("q", 0),
+                level=R2(a["level"]), base=R2(a["base"]), stop=R2(a["stop"]), target=R2(a["target"]),
+                median=R2(med) if med is not None else None, rr=R2(a["rr"]),
+                pts=pts, proj=proj, htf=a.get("htf_text"), internal=a.get("internal"),
+                ladder=[dict(id=n, price=R2(p), note=d) for n, p, d in ladder(a, med)])
+
+
+def build_levels(api, bars5, daily, hourly, now, alerts):
+    """يجمع كل ما يرسمه الموقع فوق الشارت. bars5 بمعيار SPX بصيغة waves (t,o,h,l,c)."""
+    import waves
+    import waves_plan
+    wb = waves.bars_for(api, "ES")                        # نفس شموع البوت بالضبط، فالأرقام تطابق تنبيهات تلجرام
+    bars5 = wb or bars5
+    price = bars5[-1].c if bars5 else daily[-1].c
+    _, armed = waves.run_all(bars5, "ES", waves.LIVE_FRAMES, now, intraday=False)
+    armed.sort(key=lambda a: (-a["frame"], -a.get("q", 0)))
+    packs = [wave_pack(a, "ES", now, waves, waves_plan) for a in armed[:3]]
+    main = packs[0] if packs else None
+
+    zones = []
+    for src, bars in (("يومي", daily), ("ساعة", hourly)):
+        if len(bars) < 30:
+            continue
+        for z in waves_plan.order_blocks(bars, price):
+            d = datetime.fromisoformat(z["date"]).replace(tzinfo=NY)
+            zones.append(dict(kind=z["kind"], lo=R2(z["lo"]), hi=R2(z["hi"]), t0=int(d.timestamp()),
+                              label=("منطقة طلب / دعم" if z["kind"] == "demand" else "منطقة عرض / مقاومة") + f" ({src})"))
+
+    lv = []
+    if main:
+        lv.append(dict(id="STOP", role="stop", label="STOP : وقف الخسارة", price=main["stop"]))
+        lv.append(dict(id="TRAIL", role="trail", label="TRAIL : مستوى الدعم الحرج" if main["side"] > 0
+                       else "TRAIL : مستوى المقاومة الحرج", price=main["base"]))
+        lv.append(dict(id="TRIGGER", role="trigger", label="TRIGGER : إغلاق " + ("فوق" if main["side"] > 0 else "تحت"),
+                       price=main["level"]))
+        for s in main["ladder"]:
+            lv.append(dict(id=s["id"], role="tp", label=f"{s['id']} : {s['note']}", price=s["price"]))
+    trend = trend_of(daily)
+    if main:
+        way = "فوق" if main["side"] > 0 else "تحت"
+        kinds = {"W3": "موجة 3", "W5": "موجة 5", "C": "موجة C"}
+        signal = dict(kind="armed", side=main["side"], text=f"{kinds[main['kind']]} جاهزة ({main['frame']}): انتظار إغلاق {way} {main['level']:,.1f}")
+    else:
+        signal = dict(kind="none", side=0, text="لا يوجد نموذج جاهز الآن")
+    return dict(price=R2(price), trend=trend, signal=signal, levels=lv, keys=key_levels(daily), zones=zones,
+                waves=packs, alerts=alerts, note="المستويات بأسعار SPX المرجعية؛ ES يُحوَّل بطرح الأساس.")
+
+
+def read_alerts():
+    try:
+        with open(os.path.join(ROOT, "stats", "waves_alerts.json"), encoding="utf-8") as fh:
+            log = json.load(fh).get("log", [])
+    except (OSError, ValueError):
+        return []
+    return list(reversed(log[-12:]))
+
+
+# ───────────────────────── التشغيل ─────────────────────────
+def to_ns(cs):
+    return [SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v) for c in cs]
+
+
+def export(api, out=OUT, now=None):
+    now = now or datetime.now(NY)
+    os.makedirs(out, exist_ok=True)
+    spx, es = {}, {}
+    for tf, mins in FRAMES.items():
+        spx[tf] = api._fetch("%5EGSPC", {"5m": "5m", "15m": "15m", "1h": "60m"}[tf], TF_RANGE[tf])
+        es[tf] = api._fetch("ES=F", {"5m": "5m", "15m": "15m", "1h": "60m"}[tf], TF_RANGE[tf])
+    basis = basis_map(spx["5m"], es["5m"])
+    files, comb = {}, {}
+    for tf, mins in FRAMES.items():
+        comb[tf] = combine(spx[tf], es[tf], mins, basis)
+        files[tf] = rows(comb[tf], tf)
+    files["4h"] = rows(agg_4h(comb["1h"]), "4h")
+    daily_raw = api._fetch("%5EGSPC", "1d", "2y")
+    daily = to_ns(daily_raw)
+    files["1d"] = [[int(b.t.timestamp()), R2(b.o), R2(b.h), R2(b.l), R2(b.c), int(b.v or 0)] for b in daily[-KEEP["1d"]:]]
+    for tf, data in files.items():
+        with open(os.path.join(out, f"candles_{tf}.json"), "w", encoding="utf-8") as fh:
+            json.dump(dict(tf=tf, bars=data), fh, separators=(",", ":"))
+
+    done_daily = daily[:-1] if daily and daily[-1].t.date() == now.date() and now.time() < CLOSE and now.weekday() < 5 else daily
+    bars5 = [b for b in comb["5m"] if int(b.t.timestamp()) % 300 == 0]
+    levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts())
+    with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
+        json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
+    last = comb["5m"][-1] if comb["5m"] else None
+    meta = dict(generated=int(now.timestamp()), generated_ny=now.isoformat(),
+                last_bar=int(last.t.timestamp()) if last else None, last_close=R2(last.c) if last else None,
+                basis=R2(basis[max(basis)]) if basis else None,
+                counts={k: len(v) for k, v in files.items()})
+    with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False)
+    return meta, levels
+
+
+def main():
+    import spx_bot
+    meta, levels = export(spx_bot.Yahoo())
+    print("exported", meta["counts"], "waves:", len(levels["waves"]), "zones:", len(levels["zones"]))
+
+
+if __name__ == "__main__":
+    main()

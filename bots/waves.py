@@ -583,13 +583,14 @@ def _load_alerts():
             d = json.load(fh)
     except (OSError, ValueError):
         d = {}
-    for k, v in (("entry", {}), ("silent", []), ("armed", []), ("exit", []), ("info", {})):
+    for k, v in (("entry", {}), ("silent", []), ("armed", []), ("exit", []), ("info", {}), ("log", [])):
         d.setdefault(k, v)
     return d
 
 
 def _save_alerts(d):
     d["silent"], d["armed"], d["exit"] = d["silent"][-400:], d["armed"][-400:], d["exit"][-400:]
+    d["log"] = d["log"][-80:]
     if len(d["info"]) > 100:
         d["info"] = dict(list(d["info"].items())[-100:])
     if len(d["entry"]) > 400:
@@ -714,6 +715,12 @@ def _announce(send, text, item, symbol):
     return send(text)
 
 
+def _log_alert(st, kind, text, ns):
+    """سجل مختصر للتنبيهات تقرأه لوحة الويب (آخر 80 تنبيه)."""
+    lines = [l for l in text.splitlines() if l.strip()][1:4]
+    st["log"].append(dict(t=ns.now.isoformat(), kind=kind, text=" | ".join(lines)))
+
+
 def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
     """ينبّه: نموذج جاهز، ثم الدخول، ثم النتيجة. كل تنبيه مرة واحدة فقط، ورسائل قديمة ما تنرسل."""
     if send is None or os.getenv("WAVES_ALERTS", "1") == "0":
@@ -734,8 +741,10 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
                                      px if px else inf["base"] + inf["side"], px if px else inf["base"] - inf["side"]) \
             if px else None
         why = why or "انتهت مهلة الانتظار أو انكسر شرط (2 أو 3 أو 4) على الشموع"
-        send(f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n🚫 أُلغي نموذج {KINDS[inf['kind']]} على {LABEL_FRAME[inf['frame']]}\n"
-             f"السبب: {why}")
+        txt = (f"〰️ موجات إليوت (تجريبي) — {label(symbol)}\n🚫 أُلغي نموذج {KINDS[inf['kind']]} على {LABEL_FRAME[inf['frame']]}\n"
+               f"السبب: {why}")
+        _log_alert(st, "cancel", txt, ns)
+        send(txt)
     if os.getenv("WAVES_ARMED", "1") != "0":
         for a in armed:
             k = akey(a)
@@ -743,6 +752,7 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
                 continue
             st["armed"].append(k)
             st["info"][k] = dict(kind=a["kind"], side=a["side"], frame=a["frame"], base=a["base"])
+            _log_alert(st, "armed", _msg_armed(symbol, a), ns)
             _announce(send, _msg_armed(symbol, a), a, symbol)
     for tr in trades:
         k = _key(symbol, tr)
@@ -752,12 +762,14 @@ def _send_alerts(send, symbol, ns, trades, armed, fresh, start):
         if tr["t"] < start or first or not fresh_enough:
             st["silent"].append(k)          # قديمة أو قبل التشغيل: نسجلها بدون إرسال
             continue
+        _log_alert(st, "entry", _msg_entry(symbol, tr), ns)
         st["entry"][k] = _announce(send, _msg_entry(symbol, tr), tr, symbol) or 0
     for row in fresh:
         if row["key"] in st["exit"]:
             continue
         st["exit"].append(row["key"])
         if row["key"] in st["entry"]:       # ما نرسل نتيجة لدخول ما أرسلناه
+            _log_alert(st, "exit", _msg_exit(symbol, row), ns)
             send(_msg_exit(symbol, row), reply_to=st["entry"][row["key"]] or None)
     _save_alerts(st)
 
