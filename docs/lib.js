@@ -98,6 +98,13 @@
   }
 
   /* فرق السعر بين مصدرين: median(base − hl) على الشموع المشتركة الأخيرة. null لو غير ثابت (نفس شروط البوت). */
+  function offsetStats(base, hl) {
+    var m = {}; hl.forEach(function (b) { m[b.time] = b.close; });
+    var d = base.filter(function (b) { return m[b.time] !== undefined; }).slice(-12).map(function (b) { return b.close - m[b.time]; });
+    if (!d.length) return { n: 0, hl: hl.length, base: base.length, hlLast: hl.length ? hl[hl.length - 1].time : null, baseLast: base.length ? base[base.length - 1].time : null };
+    var off = median(d);
+    return { n: d.length, off: +off.toFixed(2), dev: +median(d.map(function (x) { return Math.abs(x - off); })).toFixed(2), hl: hl.length };
+  }
   function offset(base, hl) {
     var m = {}; hl.forEach(function (b) { m[b.time] = b.close; });
     var d = base.filter(function (b) { return m[b.time] !== undefined; }).slice(-12)
@@ -149,7 +156,7 @@
     return (withDay ? t.mo + "/" + t.d + " " : "") + p(t.h) + ":" + p(t.mi);
   }
 
-  var api = { ny: ny, market: market, bucket: bucket, snap: snap, median: median, offset: offset, merge: merge,
+  var api = { ny: ny, market: market, bucket: bucket, snap: snap, median: median, offset: offset, offsetStats: offsetStats, merge: merge,
     levelState: levelState, fmt: fmt, hm: hm, nextClose: nextClose, clockText: clockText, TZ: TZ };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== "undefined" ? self : this);

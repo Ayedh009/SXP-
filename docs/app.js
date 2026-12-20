@@ -127,6 +127,7 @@
       if (!snap || !snap.length) return null;
       return hlCandles("5m", snap[snap.length - 1].time - 4 * 3600).then(function (hl) {
         var off = L.offset(snap, hl);
+        try { S.offDbg = L.offsetStats(snap, hl); } catch (e) { /* تجاهل */ }
         S.offset = off;
         return off;
       });
@@ -414,14 +415,14 @@
         S.zerr = String(e && e.message || e);                       // أي خطأ في الرسم ما يوقف الحلقة
         if (!S.zshown) { S.zshown = true; note("خطأ برسم المناطق: " + S.zerr, 9000); }
       }
-      if (DEBUG) {
+      if (DEBUG) try {
         var px = 0, d = ctx.getImageData(0, 0, cv.width, cv.height).data;
         for (var i = 3; i < d.length; i += 4 * 37) if (d[i] > 0) px++;
         cv.style.pointerEvents = "auto"; var rc = cv.getBoundingClientRect(), topEl = document.elementFromPoint(rc.left + rc.width / 2, rc.top + rc.height / 2); cv.style.pointerEvents = "";
         $("basis").textContent = "ZDBG top=" + (topEl ? (topEl.id || topEl.tagName) : "-") + " drawn=" + (S.zdrawn || 0) + " pixels=" + px + " canvas=" + cv.width + "x" + cv.height + " css=" + cv.clientWidth + "x" + cv.clientHeight +
           " zones=" + (S.levels ? S.levels.zones.length : -1) + " bars=" + S.bars.length + " vr=" + JSON.stringify(S.chart.timeScale().getVisibleLogicalRange()) +
-          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " lastT=" + (S.bars.length ? new Date(S.bars[S.bars.length - 1].time * 1000).toISOString() : "-") + " xLast=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[S.bars.length - 1].time) : "-") + " xFirstVis=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[Math.max(0, Math.round((S.chart.timeScale().getVisibleLogicalRange() || {from: 0}).from))].time) : "-") + " yLast=" + (S.bars.length ? S.candle.priceToCoordinate(S.bars[S.bars.length - 1].close) : "-") + " yHi=" + (S.bars.length ? S.candle.priceToCoordinate(Math.max.apply(null, S.bars.slice(-160).map(function (b) { return b.high; }))) : "-") + " yLo=" + (S.bars.length ? S.candle.priceToCoordinate(Math.min.apply(null, S.bars.slice(-160).map(function (b) { return b.low; }))) : "-") + " tags=" + S.tags.length + "/" + (S.tdrawn || 0) + " auto=" + JSON.stringify(S.dbgAuto || null) + " pr=" + JSON.stringify([S.candle.coordinateToPrice(0), S.candle.coordinateToPrice(cv.clientHeight)]) + " tw=" + S.chart.timeScale().width() + " src=" + (S.yahoo ? "yahoo" : "hl") + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
-      }
+          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " lastT=" + (S.bars.length ? new Date(S.bars[S.bars.length - 1].time * 1000).toISOString() : "-") + " xLast=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[S.bars.length - 1].time) : "-") + " xFirstVis=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[Math.max(0, Math.round((S.chart.timeScale().getVisibleLogicalRange() || {from: 0}).from))].time) : "-") + " yLast=" + (S.bars.length ? S.candle.priceToCoordinate(S.bars[S.bars.length - 1].close) : "-") + " yHi=" + (S.bars.length ? S.candle.priceToCoordinate(Math.max.apply(null, S.bars.slice(-160).map(function (b) { return b.high; }))) : "-") + " yLo=" + (S.bars.length ? S.candle.priceToCoordinate(Math.min.apply(null, S.bars.slice(-160).map(function (b) { return b.low; }))) : "-") + " tags=" + S.tags.length + "/" + (S.tdrawn || 0) + " auto=" + JSON.stringify(S.dbgAuto || null) + " pr=" + JSON.stringify([S.candle.coordinateToPrice(0), S.candle.coordinateToPrice(cv.clientHeight)]) + " tw=" + S.chart.timeScale().width() + " src=" + (S.yahoo ? "yahoo" : "hl") + " off=" + JSON.stringify(S.offDbg || null) + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
+      } catch (e) { $("basis").textContent = "ZDBG error " + e.message; }
       requestAnimationFrame(frame);
     }
     function draw() {
