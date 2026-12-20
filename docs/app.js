@@ -64,7 +64,7 @@
         var a = Math.max(0, Math.floor(vr.from)), b = Math.min(S.bars.length - 1, Math.ceil(vr.to)), lo = Infinity, hi = -Infinity, i;
         for (i = a; i <= b; i++) { if (S.bars[i].low < lo) lo = S.bars[i].low; if (S.bars[i].high > hi) hi = S.bars[i].high; }
         if (!isFinite(lo)) return null;
-        var last = S.bars[S.bars.length - 1].close, tol = last * 0.004;
+        var last = S.bars[S.bars.length - 1].close, tol = last * 0.003;
         S.lines.forEach(function (l) {
           var pr = l && l.options ? l.options().price : null;
           if (pr != null && Math.abs(pr - last) <= tol) { if (pr < lo) lo = pr; if (pr > hi) hi = pr; }
