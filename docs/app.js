@@ -57,12 +57,26 @@
     });
     S.candle = S.chart.addCandlestickSeries({
       upColor: "#10b981", downColor: "#ef4444", borderVisible: false, wickUpColor: "#10b981", wickDownColor: "#ef4444",
-      priceLineColor: "#22c55e", priceLineStyle: 3
+      priceLineColor: "#22c55e", priceLineStyle: 3,
+      autoscaleInfoProvider: function () {          // المقياس يتبع الشموع الظاهرة + الخطوط القريبة فقط، فلا تنضغط الشموع بسبب هدف بعيد
+        var vr = S.chart && S.chart.timeScale().getVisibleLogicalRange();
+        if (!vr || !S.bars.length) return null;
+        var a = Math.max(0, Math.floor(vr.from)), b = Math.min(S.bars.length - 1, Math.ceil(vr.to)), lo = Infinity, hi = -Infinity, i;
+        for (i = a; i <= b; i++) { if (S.bars[i].low < lo) lo = S.bars[i].low; if (S.bars[i].high > hi) hi = S.bars[i].high; }
+        if (!isFinite(lo)) return null;
+        var last = S.bars[S.bars.length - 1].close, tol = last * 0.004;
+        S.lines.forEach(function (l) {
+          var pr = l && l.options ? l.options().price : null;
+          if (pr != null && Math.abs(pr - last) <= tol) { if (pr < lo) lo = pr; if (pr > hi) hi = pr; }
+        });
+        var pad = Math.max((hi - lo) * 0.08, last * 0.0004);
+        return { priceRange: { minValue: lo - pad, maxValue: hi + pad } };
+      }
     });
     S.vol = S.chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
     S.chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     S.proj = S.chart.addLineSeries({ color: "#22d3ee", lineWidth: 2, lineStyle: 2, lastValueVisible: false, priceLineVisible: false,
-      crosshairMarkerVisible: false, pointMarkersVisible: true });
+      crosshairMarkerVisible: false, pointMarkersVisible: true, autoscaleInfoProvider: function () { return null; } });
     S.chart.subscribeCrosshairMove(function (p) {
       var d = p && p.seriesData && p.seriesData.get(S.candle);
       if (!d) { legend(S.bars[S.bars.length - 1]); return; }
@@ -294,7 +308,12 @@
       var near = src.filter(function (k) { return Math.abs(k.price - ref) / ref < 0.025; });
       var up = near.filter(function (k) { return k.price >= ref; }).sort(function (a, b) { return a.price - b.price; }).slice(0, 5);
       var dn = near.filter(function (k) { return k.price < ref; }).sort(function (a, b) { return b.price - a.price; }).slice(0, 5);
-      up.concat(dn).forEach(function (k) {
+      var seen = {};
+      up.concat(dn).filter(function (k) {
+        var key = k.price.toFixed(2);
+        if (seen[key]) { seen[key].label = (seen[key].label || seen[key].id) + " + " + (k.label || k.id); return false; }
+        seen[key] = { id: k.id, price: k.price, label: k.label }; k = seen[key]; return true;
+      }).map(function (k) { return seen[k.price.toFixed(2)]; }).forEach(function (k) {
         var special = k.id === "CISD" || k.id === "TL", col = special ? "#60a5fa" : k.price >= ref ? "#f87171" : "#4ade80";
         S.lines.push(S.candle.createPriceLine({ price: k.price, color: col, lineWidth: 1, lineStyle: 1, axisLabelVisible: true,
           title: (k.label || k.id) + (k.price >= ref && !special ? " (مقاومة)" : !special ? " (دعم)" : "") }));
@@ -348,7 +367,7 @@
         for (var i = 3; i < d.length; i += 4 * 37) if (d[i] > 0) px++;
         $("basis").textContent = "ZDBG drawn=" + (S.zdrawn || 0) + " pixels=" + px + " canvas=" + cv.width + "x" + cv.height + " css=" + cv.clientWidth + "x" + cv.clientHeight +
           " zones=" + (S.levels ? S.levels.zones.length : -1) + " bars=" + S.bars.length + " vr=" + JSON.stringify(S.chart.timeScale().getVisibleLogicalRange()) +
-          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " lastT=" + (S.bars.length ? new Date(S.bars[S.bars.length - 1].time * 1000).toISOString() : "-") + " xLast=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[S.bars.length - 1].time) : "-") + " xFirstVis=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[Math.max(0, Math.round((S.chart.timeScale().getVisibleLogicalRange() || {from: 0}).from))].time) : "-") + " tw=" + S.chart.timeScale().width() + " src=" + (S.yahoo ? "yahoo" : "hl") + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
+          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " lastT=" + (S.bars.length ? new Date(S.bars[S.bars.length - 1].time * 1000).toISOString() : "-") + " xLast=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[S.bars.length - 1].time) : "-") + " xFirstVis=" + (S.bars.length ? S.chart.timeScale().timeToCoordinate(S.bars[Math.max(0, Math.round((S.chart.timeScale().getVisibleLogicalRange() || {from: 0}).from))].time) : "-") + " yLast=" + (S.bars.length ? S.candle.priceToCoordinate(S.bars[S.bars.length - 1].close) : "-") + " yHi=" + (S.bars.length ? S.candle.priceToCoordinate(Math.max.apply(null, S.bars.slice(-160).map(function (b) { return b.high; }))) : "-") + " yLo=" + (S.bars.length ? S.candle.priceToCoordinate(Math.min.apply(null, S.bars.slice(-160).map(function (b) { return b.low; }))) : "-") + " tw=" + S.chart.timeScale().width() + " src=" + (S.yahoo ? "yahoo" : "hl") + " err=" + (S.zerr || "-") + " Z=" + (S.zlog || []).join(";");
       }
       requestAnimationFrame(frame);
     }
