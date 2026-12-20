@@ -54,6 +54,34 @@
     return sec - t.min * 60 + 570 * 60;                    // يومي: 9:30 نيويورك
   }
 
+  /* وقت إغلاق الشمعة الحالية (ثواني) أو null لو ما ينطبق (يومي/4س والسوق مقفل). */
+  function nextClose(tf, ts) {
+    var t = ny(ts), m = market(ts), sec = ts - t.s, close = EARLY[t.date] || 16 * 60;
+    var closeTs = sec - t.min * 60 + close * 60;
+    if (tf === "1d") return m.state === "rth" ? closeTs : null;
+    if (tf === "4h") {
+      if (m.state === "closed") return null;
+      var best = null;
+      for (var fw = 0; fw <= 1; fw++) {
+        var base = sec - t.min * 60 + fw * 86400;
+        BOUNDS4H.forEach(function (b) {
+          var c = base + (b[0] * 60 + b[1]) * 60;
+          if (c > ts && (best === null || c < best)) best = c;
+        });
+      }
+      return best;
+    }
+    var mins = { "3m": 3, "5m": 5, "15m": 15, "1h": 60 }[tf], end = bucket(tf, ts) + mins * 60;
+    if (tf === "1h" && m.state === "rth") end = Math.min(end, closeTs);
+    return end;
+  }
+
+  function clockText(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var h = Math.floor(sec / 3600), mi = Math.floor(sec % 3600 / 60), s = sec % 60, p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (h ? h + ":" : "") + p(mi) + ":" + p(s);
+  }
+
   /* أقرب وقت شمعة ≤ ts في قائمة أوقات مرتبة. */
   function snap(times, ts) {
     var lo = 0, hi = times.length - 1, r = -1;
@@ -122,6 +150,6 @@
   }
 
   var api = { ny: ny, market: market, bucket: bucket, snap: snap, median: median, offset: offset, merge: merge,
-    levelState: levelState, fmt: fmt, hm: hm, TZ: TZ };
+    levelState: levelState, fmt: fmt, hm: hm, nextClose: nextClose, clockText: clockText, TZ: TZ };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== "undefined" ? self : this);

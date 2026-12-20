@@ -179,7 +179,7 @@ def wave_pack(a, symbol, now, waves, waves_plan):
                 ladder=[dict(id=n, price=R2(p), note=d) for n, p, d in ladder(a, med)])
 
 
-def build_levels(api, bars5, daily, hourly, now, alerts, extra=()):
+def build_levels(api, bars5, daily, hourly, now, alerts, extra=(), comb5=None):
     """يجمع كل ما يرسمه الموقع فوق الشارت. bars5 بمعيار SPX بصيغة waves (t,o,h,l,c)."""
     import waves
     import waves_plan
@@ -216,8 +216,53 @@ def build_levels(api, bars5, daily, hourly, now, alerts, extra=()):
         signal = dict(kind="armed", side=main["side"], text=f"{kinds[main['kind']]} جاهزة ({main['frame']}): انتظار إغلاق {way} {main['level']:,.1f}")
     else:
         signal = dict(kind="none", side=0, text="لا يوجد نموذج جاهز الآن")
-    return dict(price=R2(price), trend=trend, signal=signal, levels=lv, keys=key_levels(daily), zones=zones,
+    view = bot_view(comb5 or bars5, hourly, daily, now)
+    zones += view["zones"]
+    return dict(price=R2(price), trend=trend, signal=signal, levels=lv, keys=key_levels(daily), sr=view["sr"], zones=zones,
                 waves=packs, alerts=alerts, note="المستويات بأسعار SPX المرجعية؛ ES يُحوَّل بطرح الأساس.")
+
+
+def bot_view(comb5, comb1h, daily, now):
+    """دعوم ومقاومات البوت الرئيسية + منطقتا Call/Put (نفس حساب أمر «زون» في تلجرام)."""
+    import spx_bot as s
+    import zones
+    closed = [b for b in comb5 if b.t + timedelta(minutes=5) <= now]
+    if len(closed) < 80 or len(comb1h) < 30:
+        return dict(sr=[], zones=[])
+    last = closed[-1]
+    in_rth = last.t.weekday() < 5 and OPEN <= last.t.time() < CLOSE
+    day = last.t.date() if (in_rth or last.t.time() >= CLOSE) else last.t.date() - timedelta(days=1)
+    start = datetime.combine(day, OPEN if in_rth else CLOSE, NY)
+    today = [b for b in closed if b.t >= start]
+    if len(today) < 12:
+        today = closed[-78:]
+    ns = SimpleNamespace(price=last.c, closed=closed)
+    ns.atr5 = s.atr(closed[-60:]) or 0.5
+    ns.atr1h = s.atr(comb1h[-30:]) or ns.atr5 * 3
+    ctrl, ns.vwap = s.control_series(today)
+    ns.control, ns.bias1h = ctrl[-1], s.htf_bias(comb1h)
+    sr = [dict(id="CTRL", label="خط الكنترول", price=R2(ns.control)), dict(id="VWAP", label="VWAP", price=R2(ns.vwap))]
+    done = [b for b in daily if b.t.date() < last.t.date()] or daily
+    if done:
+        H, L, C = done[-1].h, done[-1].l, done[-1].c
+        pp = (H + L + C) / 3
+        sr += [dict(id="PP", label="نقطة المحور", price=R2(pp)), dict(id="R1", label="مقاومة R1", price=R2(2 * pp - L)),
+               dict(id="S1", label="دعم S1", price=R2(2 * pp - H))]
+    for k in key_levels(daily):
+        sr.append(dict(id=k["id"], label=k["label"], price=k["price"]))
+    zs = []
+    r = zones.read(closed, ns.atr1h, ns.price, zones.side_of(ns))
+    if r:
+        tol, t0 = zones.TOL_ATR * ns.atr1h, int(last.t.timestamp()) - zones.WAVE_HOURS * 3600
+        if r.call is not None:
+            zs.append(dict(kind="demand", lo=R2(r.call - tol), hi=R2(r.call + tol), t0=t0, bot=True, label=f"Call zone {r.call:,.1f}"))
+        if r.put is not None:
+            zs.append(dict(kind="supply", lo=R2(r.put - tol), hi=R2(r.put + tol), t0=t0, bot=True, label=f"Put zone {r.put:,.1f}"))
+        if r.cisd is not None:
+            sr.append(dict(id="CISD", label="CISD", price=R2(r.cisd)))
+        if r.line is not None:
+            sr.append(dict(id="TL", label="خط الاتجاه", price=R2(r.line)))
+    return dict(sr=sr, zones=zs, side=r.side if r else None)
 
 
 def read_alerts():
@@ -257,7 +302,7 @@ def export(api, out=OUT, now=None):
     done_daily = daily[:-1] if daily and daily[-1].t.date() == now.date() and now.time() < CLOSE and now.weekday() < 5 else daily
     bars5 = [b for b in comb["5m"] if int(b.t.timestamp()) % 300 == 0]
     levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts(),
-                          extra=[("4 ساعات", agg_4h(comb["1h"])), ("15 دقيقة", comb["15m"])])
+                          extra=[("4 ساعات", agg_4h(comb["1h"])), ("15 دقيقة", comb["15m"])], comb5=comb["5m"])
     with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
         json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
     last = comb["5m"][-1] if comb["5m"] else None

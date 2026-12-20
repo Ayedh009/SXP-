@@ -7,10 +7,10 @@
   var S = {
     tf: localStorage.getItem("tf") || "15m", chart: null, candle: null, vol: null, proj: null, lines: [], bars: [],
     levels: null, meta: null, snap5: null, offset: null, price: null, prevClose: null, generated: 0,
-    show: { levels: true, zones: true, waves: true, proj: true, keys: false, liq: true }, src: { kind: "—", name: "—", cls: "", last: 0 },
+    show: { levels: true, zones: true, waves: true, proj: true, keys: true, liq: true }, src: { kind: "—", name: "—", cls: "", last: 0 },
     ws: null, wsTries: 0, poll: null, want: null, local: [], lastPx: null, sig: ""
   };
-  try { var sv = JSON.parse(localStorage.getItem("show") || "null"); if (sv) Object.assign(S.show, sv); } catch (e) { /* تجاهل */ }
+  try { var sv = JSON.parse(localStorage.getItem("show2") || "null"); if (sv) Object.assign(S.show, sv); } catch (e) { /* تجاهل */ }
 
   function note(t, ms) {
     var m = $("msg"); m.textContent = t; m.style.display = t ? "block" : "none";
@@ -167,7 +167,7 @@
     if (!n || n.length < 2) { note("اكتب سعرين مثل 7200-7230", 4000); return; }
     var x = parseFloat(n[0]), y = parseFloat(n[1]);
     S.my.push({ id: Date.now(), kind: kind, lo: Math.min(x, y), hi: Math.max(x, y) });
-    jset("myzones", S.my); renderMy(); S.sig = "";
+    jset("myzones", S.my); renderMy(); renderOverlays();
   }
   function renderMy() {
     $("myZones").innerHTML = S.my.length ? S.my.map(function (z) {
@@ -218,10 +218,22 @@
       });
     }
     if (S.show.keys) {
-      lv.keys.forEach(function (k) {
-        S.lines.push(S.candle.createPriceLine({ price: k.price, color: "#64748b", lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: k.id }));
+      var ref = S.price || lv.price, src = lv.sr && lv.sr.length ? lv.sr : (lv.keys || []);
+      var near = src.filter(function (k) { return Math.abs(k.price - ref) / ref < 0.025; });
+      var up = near.filter(function (k) { return k.price >= ref; }).sort(function (a, b) { return a.price - b.price; }).slice(0, 5);
+      var dn = near.filter(function (k) { return k.price < ref; }).sort(function (a, b) { return b.price - a.price; }).slice(0, 5);
+      up.concat(dn).forEach(function (k) {
+        var special = k.id === "CISD" || k.id === "TL", col = special ? "#60a5fa" : k.price >= ref ? "#f87171" : "#4ade80";
+        S.lines.push(S.candle.createPriceLine({ price: k.price, color: col, lineWidth: 1, lineStyle: 1, axisLabelVisible: true,
+          title: (k.label || k.id) + (k.price >= ref && !special ? " (مقاومة)" : !special ? " (دعم)" : "") }));
       });
     }
+    S.my.forEach(function (z) {
+      [z.lo, z.hi].forEach(function (pr) {
+        S.lines.push(S.candle.createPriceLine({ price: pr, color: z.kind === "s" ? "#22c55e" : "#ef4444", lineWidth: 2, lineStyle: 0, axisLabelVisible: true,
+          title: z.kind === "s" ? "دعم (مضاف)" : "مقاومة (مضافة)" }));
+      });
+    });
     if (S.show.waves && S.bars.length) {
       var times = S.bars.map(function (b) { return b.time; }), mk = [];
       lv.waves.forEach(function (w) {
@@ -283,6 +295,16 @@
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
+  }
+
+  /* مؤقت إغلاق الشمعة تحت آخر سعر مثل TradingView */
+  function timerTick() {
+    var el = $("timer"), now = Date.now() / 1000, end = L.nextClose(S.tf, now), last = S.bars[S.bars.length - 1];
+    var y = last ? S.candle.priceToCoordinate(S.price !== null ? S.price : last.close) : null, h = $("chart").clientHeight;
+    if (end === null || y === null || y < 14 || y > h - 40) { el.style.display = "none"; return; }
+    el.style.display = "block"; el.textContent = L.clockText(end - now);
+    el.style.top = Math.round(y + 11) + "px"; el.style.width = (S.chart.priceScale("right").width() || 56) + "px";
+    el.style.background = last && last.close >= last.open ? "#10b981" : "#ef4444";
   }
 
   /* ───────────── اللوحة الجانبية ───────────── */
@@ -502,7 +524,7 @@
     $("addRes").onclick = function () { addZone("r"); };
     $("myZones").addEventListener("click", function (e) {
       var id = e.target.dataset && e.target.dataset.id; if (!id) return;
-      S.my = S.my.filter(function (z) { return String(z.id) !== id; }); jset("myzones", S.my); renderMy(); S.sig = "";
+      S.my = S.my.filter(function (z) { return String(z.id) !== id; }); jset("myzones", S.my); renderMy(); renderOverlays();
     });
     $("liq").addEventListener("change", function (e) {
       var d = e.target.dataset; if (!d || !d.s) return;
@@ -513,7 +535,7 @@
     $("tog").addEventListener("click", function (e) {
       var k = e.target.dataset && e.target.dataset.k; if (!k) return;
       S.show[k] = !S.show[k]; e.target.classList.toggle("on", S.show[k]);
-      localStorage.setItem("show", JSON.stringify(S.show)); renderOverlays();
+      localStorage.setItem("show2", JSON.stringify(S.show)); renderOverlays();
     });
     [].forEach.call($("tog").children, function (b) { b.classList.toggle("on", !!S.show[b.dataset.k]); });
   }
@@ -522,7 +544,7 @@
       build(); bind();
       return refreshStatic(true);
     }).then(function () { return loadTF(S.tf, false); }).then(function () {
-      clock(); setInterval(clock, 15000);
+      clock(); setInterval(clock, 15000); setInterval(timerTick, 1000); timerTick();
       setInterval(function () { refreshStatic(false); }, (C.REFRESH_SECONDS || 120) * 1000);
     }).catch(function (e) { note(String(e.message || e), 10000); });
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () { /* اختياري */ });

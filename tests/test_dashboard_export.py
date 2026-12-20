@@ -116,6 +116,14 @@ class Export(unittest.TestCase):
         for z in lv["zones"]:
             self.assertLess(z["lo"], z["hi"])
 
+    def test_bot_support_resistance_and_zones(self):
+        sr = {x["id"] for x in self.levels["sr"]}
+        self.assertTrue({"CTRL", "VWAP", "PP", "PDH", "PDL"} <= sr, sr)
+        bot = [z for z in self.levels["zones"] if z.get("bot")]
+        self.assertTrue(bot, "منطقة Call/Put من البوت لازم تتصدّر")
+        self.assertTrue(all(z["lo"] < z["hi"] for z in bot))
+        self.assertTrue({z["kind"] for z in bot} <= {"demand", "supply"})
+
     def test_meta(self):
         self.assertEqual(self.meta["counts"]["1d"], len(self.load("candles_1d.json")["bars"]))
         self.assertAlmostEqual(self.meta["basis"], BASIS, delta=1.0)

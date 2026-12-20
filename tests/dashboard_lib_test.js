@@ -83,4 +83,18 @@ if (dir && fs.existsSync(dir)) {
     d.forEach((b) => assert.strictEqual(L.bucket("1d", b[0]), b[0]));
   });
 }
+t("مؤقت إغلاق الشمعة", () => {
+  const x = ts("2026-12-21T10:47:20-05:00");
+  assert.strictEqual(L.nextClose("5m", x), ts("2026-12-21T10:50:00-05:00"));
+  assert.strictEqual(L.nextClose("15m", x), ts("2026-12-21T11:00:00-05:00"));
+  assert.strictEqual(L.nextClose("1h", x), ts("2026-12-21T11:30:00-05:00"));
+  assert.strictEqual(L.nextClose("1h", ts("2026-12-21T15:40:00-05:00")), ts("2026-12-21T16:00:00-05:00"));   // آخر شمعة ساعة في الجلسة تقفل 4 م
+  assert.strictEqual(L.nextClose("4h", x), ts("2026-12-21T13:30:00-05:00"));
+  assert.strictEqual(L.nextClose("4h", ts("2026-12-21T14:00:00-05:00")), ts("2026-12-21T16:00:00-05:00"));
+  assert.strictEqual(L.nextClose("1d", x), ts("2026-12-21T16:00:00-05:00"));
+  assert.strictEqual(L.nextClose("1d", ts("2026-12-19T12:00:00-05:00")), null);
+  assert.strictEqual(L.nextClose("4h", ts("2026-12-19T12:00:00-05:00")), null);
+  assert.strictEqual(L.nextClose("5m", ts("2026-12-19T12:02:10-05:00")), ts("2026-12-19T12:05:00-05:00"));   // السبت: شموع Hyperliquid مستمرة
+  assert.strictEqual(L.clockText(272), "04:32"); assert.strictEqual(L.clockText(3725), "1:02:05");
+});
 console.log(`${n} اختبار نجح`);
