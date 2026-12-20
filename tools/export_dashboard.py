@@ -253,7 +253,7 @@ def bot_view(comb5, comb1h, daily, now):
     zs = []
     r = zones.read(closed, ns.atr1h, ns.price, zones.side_of(ns))
     if r:
-        tol, t0 = zones.TOL_ATR * ns.atr1h, int(last.t.timestamp()) - zones.WAVE_HOURS * 3600
+        tol, t0 = max(zones.TOL_ATR, 0.4) * ns.atr1h, int(last.t.timestamp()) - zones.WAVE_HOURS * 3600
         if r.call is not None:
             zs.append(dict(kind="demand", lo=R2(r.call - tol), hi=R2(r.call + tol), t0=t0, bot=True, label=f"Call zone {r.call:,.1f}"))
         if r.put is not None:

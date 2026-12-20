@@ -296,13 +296,14 @@
           allz.forEach(function (z) {
             var ya = S.candle.priceToCoordinate(z.hi), yb = S.candle.priceToCoordinate(z.lo);
             if (ya === null || yb === null) return;
+            if (Math.abs(yb - ya) < 20) { var mid = (ya + yb) / 2; ya = mid - 10; yb = mid + 10; }       // لا تصير المنطقة شريطاً رفيعاً ما ينشاف
             var xs = z.mine || !S.bars.length ? null : S.chart.timeScale().timeToCoordinate(L.snap(S.bars.map(function (b) { return b.time; }), z.t0));
             var x0 = xs === null ? 0 : Math.max(0, xs), supply = z.kind === "supply";
-            ctx.fillStyle = supply ? "rgba(239,68,68," + (z.mine ? ".24" : ".16") + ")" : "rgba(34,197,94," + (z.mine ? ".22" : ".14") + ")";
+            ctx.fillStyle = supply ? "rgba(239,68,68," + (z.mine || z.bot ? ".34" : ".22") + ")" : "rgba(34,197,94," + (z.mine || z.bot ? ".32" : ".2") + ")";
             ctx.strokeStyle = supply ? "rgba(239,68,68,.75)" : "rgba(34,197,94,.7)";
             S.zdrawn++; S.zlog.push([z.kind, Math.round(x0), Math.round(ya), Math.round(yb), Math.round(right)].join(","));
-            ctx.lineWidth = 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
-            ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "12px system-ui,Tahoma,sans-serif";
+            ctx.lineWidth = z.mine || z.bot ? 2 : 1; ctx.fillRect(x0, ya, right - x0, yb - ya); ctx.strokeRect(x0 + .5, ya + .5, right - x0 - 1, yb - ya - 1);
+            ctx.fillStyle = supply ? "#fca5a5" : "#86efac"; ctx.font = "bold 12px system-ui,Tahoma,sans-serif";
             ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
             ctx.fillText(z.label, x0 + (right - x0) / 2, ya + (yb - ya) / 2);
           });
