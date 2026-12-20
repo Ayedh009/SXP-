@@ -299,7 +299,7 @@
     if (!on) return;
     var a = emaArr(20), b = emaArr(50);
     if (full) { S.ema20.setData(a); S.ema50.setData(b); }
-    else { a.slice(-2).forEach(function (p) { S.ema20.update(p); }); b.slice(-2).forEach(function (p) { S.ema50.update(p); }); }
+    else { a.slice(-1).forEach(function (p) { S.ema20.update(p); }); b.slice(-1).forEach(function (p) { S.ema50.update(p); }); }
   }
   S.tags = [];
   function mkLine(o) {                                  // العنوان يُرسم شفافاً فوق الشارت (لا يغطي الشموع)، والمحور يبقى برقم السعر فقط
