@@ -270,7 +270,13 @@
         S.zerr = String(e && e.message || e);                       // أي خطأ في الرسم ما يوقف الحلقة
         if (!S.zshown) { S.zshown = true; note("خطأ برسم المناطق: " + S.zerr, 9000); }
       }
-      if (DEBUG) $("basis").textContent = "zones drawn: " + (S.zdrawn || 0) + " err: " + (S.zerr || "-");
+      if (DEBUG) {
+        var px = 0, d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+        for (var i = 3; i < d.length; i += 4 * 37) if (d[i] > 0) px++;
+        $("basis").textContent = "ZDBG drawn=" + (S.zdrawn || 0) + " pixels=" + px + " canvas=" + cv.width + "x" + cv.height + " css=" + cv.clientWidth + "x" + cv.clientHeight +
+          " zones=" + (S.levels ? S.levels.zones.length : -1) + " bars=" + S.bars.length + " vr=" + JSON.stringify(S.chart.timeScale().getVisibleLogicalRange()) +
+          " y7000=" + S.candle.priceToCoordinate(7000) + " yZone=" + (S.levels && S.levels.zones[0] ? S.candle.priceToCoordinate(S.levels.zones[0].hi) : "-") + " pw=" + S.chart.priceScale("right").width() + " err=" + (S.zerr || "-");
+      }
       requestAnimationFrame(frame);
     }
     function draw() {

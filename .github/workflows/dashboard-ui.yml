@@ -23,20 +23,17 @@ jobs:
           mkdir -p docs/vendor /tmp/lw && cd /tmp/lw
           npm pack lightweight-charts@4.2.3 --silent && tar xzf lightweight-charts-4.2.3.tgz
           cp package/dist/lightweight-charts.standalone.production.js "$GITHUB_WORKSPACE/docs/vendor/"
-      - name: لقطات
+      - name: فحص الرسم (DOM + أخطاء الكونسول)
         run: |
-          mkdir -p /tmp/shots
           (cd docs && python -m http.server 8080 >/tmp/http.log 2>&1 &)
           sleep 2
           for tf in 15m 4h 1d; do
             for sz in "1400,900:desk" "430,900:mob"; do
+              echo "== $tf ${sz##*:}"
               google-chrome --headless=new --no-sandbox --disable-gpu --window-size=${sz%%:*} --virtual-time-budget=9000 \
-                --enable-logging=stderr --v=0 --screenshot=/tmp/shots/${tf}_${sz##*:}.png "http://localhost:8080/?tf=$tf" 2>/tmp/shots/log_${tf}_${sz##*:}.txt || true
+                --enable-logging=stderr --v=0 --dump-dom "http://localhost:8080/?tf=$tf&debug=1" >/tmp/dom.html 2>/tmp/log.txt || true
+              grep -o 'ZDBG[^<]*' /tmp/dom.html | head -1
+              grep -o 'id="msg"[^>]*>[^<]*' /tmp/dom.html | head -1
+              grep -h "CONSOLE" /tmp/log.txt | head -5 || true
             done
           done
-          grep -h "CONSOLE" /tmp/shots/log_*.txt | head -40 || true
-          ls -la /tmp/shots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shots
-          path: /tmp/shots
