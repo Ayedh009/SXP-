@@ -197,7 +197,6 @@
   /* ───────────── قائمة الخيارات: كول / بوت / تحليل / قناة / المحزم (نفس أوامر تلجرام، ترسم على الشارت وتُقفل) ───────────── */
   S.scenOn = jget("scenOn", {});
   S.chanSer = [];
-  S.scenOpen = {};
   var SCEN_ITEMS = [
     { k: "call", t: "🟢 كول" }, { k: "put", t: "🔴 بوت" }, { k: "both", t: "🎯 تحليل (كول + بوت + قناة)" },
     { k: "channel", t: "〰️ قناة الموجة" }, { k: "brief", t: "🪖 المحزم (ملخص الأرقام)" }
@@ -213,14 +212,16 @@
     m.innerHTML = "";
     SCEN_ITEMS.forEach(function (it) {
       var b = document.createElement("button"); b.dataset.k = it.k; b.className = scenIsOn(it.k) ? "on" : "";
-      b.innerHTML = '<span class="chk">' + (scenIsOn(it.k) ? "✓" : "") + "</span><span></span>";
-      b.lastChild.textContent = it.t; m.appendChild(b);
+      b.innerHTML = '<span class="chk">' + (scenIsOn(it.k) ? "✓" : "") + '</span><span class="mt"><span></span><small></small></span>';
+      b.querySelector(".mt > span").textContent = it.t;
+      var sc = S.levels && S.levels.scen;
+      if (sc && S.scenOn[it.k] && it.k !== "both") { var d = scenText(it.k, sc); b.querySelector("small").textContent = d.head + (d.lines[0] ? " — " + d.lines[0] : ""); }
+      m.appendChild(b);
     });
     var any = SCEN_ITEMS.some(function (it) { return scenIsOn(it.k); });
     var x = document.createElement("button"); x.dataset.k = "off"; x.className = "off"; x.textContent = "✕ إغلاق كل الخيارات";
     if (any) m.appendChild(x);
     $("menuBtn").classList.toggle("on", any);
-    renderScenCards();
   }
   function scenText(k, sc) {
     if (k === "call" || k === "put") { var p = sc.plans[k]; return { title: k === "call" ? "🟢 كول" : "🔴 بوت", lines: p.text.slice(1), head: p.text[0] }; }
@@ -234,23 +235,6 @@
         "أمس: قمة " + f(b.prev_high) + " قاع " + f(b.prev_low) + " إغلاق " + f(b.prev_close)]
         .concat(sc.votes.map(function (v) { return (v.v > 0 ? "🟢 " : v.v < 0 ? "🔴 " : "⚪ ") + v.name; }))
         .concat(["للحوار مع المحزم نفسه استخدم تلجرام."]) };
-  }
-  function renderScenCards() {
-    var box = $("scenCards"); if (!box) return;
-    box.innerHTML = "";
-    var sc = S.levels && S.levels.scen; if (!sc) return;
-    ["call", "put", "channel", "brief"].forEach(function (k) {
-      if (!S.scenOn[k]) return;
-      var d = scenText(k, sc), card = document.createElement("div"), open = !!S.scenOpen[k];
-      card.className = "sc " + k + (open ? " open" : ""); card.dataset.k = k;
-      var head = document.createElement("div"); head.className = "sch";
-      var t = document.createElement("b"); t.textContent = d.title;
-      var h = document.createElement("span"); h.textContent = d.head;
-      var x = document.createElement("button"); x.className = "scx"; x.dataset.close = k; x.textContent = "✕"; x.setAttribute("aria-label", "إغلاق");
-      head.appendChild(x); head.appendChild(t); head.appendChild(h); card.appendChild(head);
-      if (open) { var body = document.createElement("div"); body.className = "scb"; body.textContent = d.lines.filter(Boolean).join("\n"); card.appendChild(body); }
-      box.appendChild(card);
-    });
   }
   function drawScen(lv) {
     var sc = lv && lv.scen; if (!sc) return;
@@ -660,12 +644,6 @@
       if (scenIsOn(k) && !(S.levels && S.levels.scen)) note("بيانات الخيارات غير متوفرة بعد، تتحدث مع التصدير القادم", 5000);
     });
     document.addEventListener("click", function (e) { if (!e.target.closest(".menuwrap")) $("menu").classList.remove("open"); });
-    $("scenCards").addEventListener("click", function (e) {
-      var c = e.target.closest("[data-close]");
-      if (c) { scenToggle(c.dataset.close, false); return; }
-      var card = e.target.closest(".sc"); if (!card) return;
-      S.scenOpen[card.dataset.k] = !S.scenOpen[card.dataset.k]; renderScenCards();
-    });
   }
   function boot() {
     ensureLib().then(function () {
