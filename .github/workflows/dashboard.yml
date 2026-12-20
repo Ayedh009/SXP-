@@ -65,9 +65,15 @@ jobs:
           lv = json.load(open("docs/data/levels.json"))
           assert m["counts"]["15m"] > 100 and m["counts"]["1d"] > 100, m
           print("counts", m["counts"], "| waves", len(lv["waves"]), "| zones", len(lv["zones"]), "| levels", len(lv["levels"]))
+          print("price", lv["price"], "| basis", m["basis"], "| trend", lv["trend"]["label"], "| signal", lv["signal"]["text"])
+          print("levels", [(l["id"], l["price"]) for l in lv["levels"]])
+          print("zones", [(z["kind"], z["lo"], z["hi"]) for z in lv["zones"]])
+          for w in lv["waves"][:1]:
+              print("wave", w["frame"], w["kind"], [(p["n"], p["p"]) for p in w["pts"]], "proj", [(p["n"], p["p"]) for p in w["proj"]][:4])
+          d = json.load(open("docs/data/candles_5m.json"))["bars"]
+          print("last5m", d[-1], "first", d[0][0], "n", len(d))
           PY
 
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
