@@ -11,6 +11,8 @@ on:
     branches: [main]
     paths:
       - docs/**
+      - state/gamma.json
+      - tools/gamma_to_dashboard.py
       - tools/export_dashboard.py
       - bots/waves.py
       - bots/waves_plan.py
@@ -48,6 +50,9 @@ jobs:
 
       - name: تصدير بيانات البوت
         run: python tools/export_dashboard.py
+
+      - name: الجاما (من آخر رسالة أرسلتها للبوت)
+        run: python tools/gamma_to_dashboard.py
 
       - name: مكتبة الشارت (نسخة ثابتة محلية)
         run: |

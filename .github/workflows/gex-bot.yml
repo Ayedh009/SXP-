@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -52,6 +52,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST_ONCE: ${{ github.event.inputs.test_once }}
           GEX_INTERVAL_MIN: "10"
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -u bots/gex_bot.py
 
       - uses: actions/cache/save@v4

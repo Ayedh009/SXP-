@@ -70,6 +70,7 @@ jobs:
 
       - run: python -u bots/night_bot.py
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRADES_CHAT_ID: ${{ secrets.TRADES_CHAT_ID }}

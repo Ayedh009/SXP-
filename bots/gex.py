@@ -16,6 +16,7 @@ import math
 import os
 import re
 import statistics
+import base64
 import threading
 import time
 from collections import namedtuple
@@ -294,7 +295,55 @@ def handle_user(text, now=None):
     if lv and abs(lv["price"] - c["price"]) > 40:      # مصدرنا بعيد عن سعرك: نكتفي بسعرك
         lv = None
     lines = analysis(c, lv, prev)
+    c["read"] = [x for x in lines[1:] if x is not None]
+    _save_user(c)
+    publish_async(c, "user")
     return "📥 وصلت رسالة الجاما، هذي قراءتها:" + "\n" + "\n".join(lines[1:])
+
+
+# ───────────────────────── نشر الجاما للوحة الويب ─────────────────────────
+PAGE_FILE = "state/gamma.json"
+
+
+def publish(c, source="user"):
+    """يكتب الجاما في state/gamma.json بالمستودع (GitHub API) ثم يشغل بناء اللوحة. يشتغل فقط داخل GitHub Actions
+    (يحتاج GITHUB_TOKEN وGITHUB_REPOSITORY). يرجع True لو انكتب."""
+    tok = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
+    repo = os.getenv("GITHUB_REPOSITORY")
+    if not tok or not repo:
+        return False
+    ref = os.getenv("GITHUB_REF_NAME") or "main"
+    head = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
+    body = {"updated": int(time.time()), "source": source, "exp": str(c["exp"]), "price": c["price"],
+            "net": c["net"], "tc": c["tc"], "tp": c["tp"], "zg": c["zg"], "pos": bool(c["pos"]),
+            "call_wall": c["call_wall"], "put_wall": c["put_wall"], "magnet": c["magnet"],
+            "top_c": [list(x) for x in c["top_c"]], "top_p": [list(x) for x in c["top_p"]],
+            "read": c.get("read") or []}
+    url = f"https://api.github.com/repos/{repo}/contents/{PAGE_FILE}"
+    sha = None
+    r = requests.get(url, headers=head, params={"ref": ref}, timeout=20)
+    if r.ok:
+        sha = r.json().get("sha")
+    put = {"message": "gamma update", "branch": ref,
+           "content": base64.b64encode(json.dumps(body, ensure_ascii=False).encode("utf-8")).decode()}
+    if sha:
+        put["sha"] = sha
+    r = requests.put(url, headers=head, json=put, timeout=30)
+    if not r.ok:
+        print("gex publish:", r.status_code, r.text[:200])
+        return False
+    requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/dashboard.yml/dispatches",
+                  headers=head, json={"ref": ref}, timeout=20)
+    return True
+
+
+def publish_async(c, source="user"):
+    def run():
+        try:
+            publish(c, source)
+        except Exception as e:
+            print("gex publish error:", type(e).__name__, e)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def get(now=None, price=None, force=False):
@@ -561,7 +610,9 @@ def report(now=None, prev=None, tag=True):
     c = compute(spot, stamp, parse_rows(rows), now, price)
     with _lock:
         _cache.update(t=time.time(), data=c)
-    return (f"{SYSTEM_TAG}\n" if tag else "") + main_block(c) + "\n" + "\n".join(analysis(c, lv if price else None, prev)), c
+    lines = analysis(c, lv if price else None, prev)
+    c["read"] = lines[1:]
+    return (f"{SYSTEM_TAG}\n" if tag else "") + main_block(c) + "\n" + "\n".join(lines), c
 
 
 # ───────────────────────── ربط مع الإشارات والمحلل ─────────────────────────

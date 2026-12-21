@@ -64,6 +64,10 @@ def tick(state):
         prev = None                      # قديم: لا نقارن
     text, c = gex.report(now, prev)
     send(text)
+    try:
+        gex.publish(c, "cboe")           # للوحة الويب (فقط لو معه GITHUB_TOKEN)
+    except Exception as e:
+        print("publish:", type(e).__name__, e)
     state["last"] = {**gex.brief(c), "sent": time.time()}
     state["fails"] = 0
     save(state)

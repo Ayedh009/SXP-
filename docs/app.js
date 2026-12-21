@@ -285,7 +285,7 @@
   }
 
   /* ───────────── مستويات البوت ───────────── */
-  var COLORS = { stop: "#ef4444", trail: "#f59e0b", trigger: "#22d3ee", tp: "#cbd5e1" };
+  var COLORS = { stop: "#ef4444", trail: "#f59e0b", trigger: "#22d3ee", tp: "#cbd5e1", gex: "#c084fc" };
 
   /* ───────────── المتوسطات المتحركة (أصفر 20 / أزرق 50) ───────────── */
   function emaArr(period) {
