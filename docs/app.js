@@ -532,6 +532,7 @@
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
   function setPrice(p, t) {
+    if (S.paused) return;
     var prev = S.lastPx;
     S.price = p; S.lastPx = p;
     $("px").textContent = L.fmt(p);
@@ -555,7 +556,8 @@
     S.src.kind = kind; S.src.name = name;
     var e = $("src"); e.className = "badge " + (cls || ""); e.lastChild.textContent = name;
   }
-  function onBar5(b) {                                             // شمعة 5 دقائق بمعيار SPX
+  function onBar5(b) {
+    if (S.paused) return;                                             // شمعة 5 دقائق بمعيار SPX
     S.src.last = Date.now();
     setPrice(b.close, b.time);
     if (S.tf === "3m") return;
@@ -724,6 +726,17 @@
       localStorage.setItem("show2", JSON.stringify(S.show)); renderOverlays();
     });
     [].forEach.call($("tog").children, function (b) { b.classList.toggle("on", !!S.show[b.dataset.k]); });
+    $("hideLv").onclick = function () {
+      var hide = !S.hidAll; S.hidAll = hide;
+      ["levels", "zones", "waves", "proj", "keys", "liq"].forEach(function (k) { S.show[k] = !hide; });
+      [].forEach.call($("tog").children, function (b) { b.classList.toggle("on", !!S.show[b.dataset.k]); });
+      $("hideLv").textContent = hide ? "إظهار المستويات" : "إخفاء المستويات"; $("hideLv").classList.toggle("on", hide); renderOverlays();
+    };
+    $("pauseBtn").onclick = function () {
+      S.paused = !S.paused; $("pauseBtn").textContent = S.paused ? "▶ استئناف" : "⏸ إيقاف مؤقت"; $("pauseBtn").classList.toggle("on", S.paused);
+    };
+    $("popBtn").onclick = function () { window.open(location.pathname + "?chart=1&tf=" + S.tf, "_blank"); };
+    if (/[?&]chart=1/.test(location.search)) { document.body.classList.add("chartonly"); document.querySelector(".chartcard").classList.add("full"); $("zfull").style.display = "none"; setTimeout(function () { S.sig = ""; }, 100); }
     renderMenu();
     $("menuBtn").addEventListener("click", function (e) { e.stopPropagation(); $("menu").classList.toggle("open"); });
     $("menu").addEventListener("click", function (e) {

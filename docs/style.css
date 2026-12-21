@@ -119,3 +119,30 @@ h2{font-size:17px;margin:0 0 14px}
 .gmrow span{position:relative;z-index:1}
 .gmread{white-space:pre-line;line-height:1.8;font-size:13px;color:#cbd5e1;border-top:1px solid var(--line);padding-top:10px}
 .gmread .h{color:var(--text);font-weight:600;display:block;margin-top:6px}
+
+/* ───── تصميم v10: سلم السيولة، بطاقة الخطة، الشارت المستقل ───── */
+.popbtn,.tools2 button{background:#16233a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+.tools2{display:flex;gap:6px}.tools2 button.on{background:#1d4ed8;border-color:#3b82f6}
+.badge.sig{font-weight:700}.badge.sig.ok{background:#064e3b;color:#6ee7b7}.badge.sig.bad{background:#7f1d1d;color:#fca5a5}
+.dirbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 18px;border-bottom:1px solid var(--line);font-size:13px}
+.dirbar .dl{color:#94a3b8}.ch{padding:3px 10px;border-radius:999px;border:1px solid var(--line);direction:ltr;unicode-bidi:isolate}
+.ch.call{background:#064e3b55;color:#6ee7b7;border-color:#10b98166}.ch.put{background:#7f1d1d55;color:#fca5a5;border-color:#ef444466}.ch.flat{color:#cbd5e1}
+.cg{color:#34d399}.pr{color:#f87171}
+.share{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#111827;direction:ltr}.share i.c{background:#10b981}.share i.p{background:#ef4444}
+.sharel{display:flex;justify-content:space-between;margin-top:6px;font-weight:700;direction:ltr}
+.fc{font-size:16px;font-weight:700;margin-bottom:4px}.cond{font-size:12.5px;color:#cbd5e1;margin-bottom:8px;line-height:1.7}
+ul.chk{list-style:none;margin:0 0 10px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;font-size:12.5px}
+ul.chk li span{display:inline-block;width:16px;font-weight:700}ul.chk li.y span{color:#34d399}ul.chk li.n span{color:#f87171}ul.chk li.z span{color:#94a3b8}
+.rng .rl{display:flex;justify-content:space-between;font-size:12px;color:#cbd5e1}.rb{position:relative;height:8px;border-radius:4px;background:linear-gradient(90deg,#ef4444,#f59e0b,#10b981);margin:6px 0 10px;direction:ltr}
+.rb i{position:absolute;top:-3px;bottom:-3px;width:3px;background:#fff;border-radius:2px}
+.ts{font-size:12.5px;line-height:1.8;color:#cbd5e1}
+.ltabs{display:flex;gap:6px;margin-bottom:8px}.ltabs button{flex:1;background:#16233a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px;font:inherit;cursor:pointer}.ltabs button.on{background:#1d4ed8}
+.ladder{max-height:520px;overflow:auto;direction:ltr}
+.lr{display:grid;grid-template-columns:46px 1fr auto;gap:6px;align-items:center;padding:3px 0;font-size:12px;border-bottom:1px solid #ffffff08;position:relative}
+.lr.cur{background:#1d4ed822;outline:1px solid #3b82f6}.lr .k{font-weight:700}
+.lr .bars{display:flex;height:12px;background:#0f172a;border-radius:3px;overflow:hidden;justify-content:center}.lr .bars i.p{background:#ef4444;margin-left:auto}.lr .bars i.c{background:#10b981}
+.lr .bars{display:grid;grid-template-columns:1fr 1fr}.lr .bars i.p{justify-self:end}.lr .bars i.c{justify-self:start}
+.lr .n{display:flex;gap:6px;min-width:150px;justify-content:flex-end}.lr .n b{min-width:44px;text-align:right;font-weight:600}
+.lr em{grid-column:2/4;font-style:normal;font-size:10.5px;color:#fbbf24}
+body.chartonly .top,body.chartonly .dirbar,body.chartonly .side,body.chartonly .foot{display:none}
+body.chartonly .layout{padding:0}

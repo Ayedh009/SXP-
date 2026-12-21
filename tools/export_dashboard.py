@@ -346,6 +346,31 @@ def to_ns(cs):
     return [SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v) for c in cs]
 
 
+def ladder_view(comb, price, now):
+    """سلم السيولة + ADX/RSI + اتجاه الأطر. أي فشل يرجع None بدل ما يوقف التصدير."""
+    res = {}
+    try:
+        import ladder
+        import gex
+        _, stamp, rows = gex.fetch_chain()
+        res = ladder.build(rows, price, now, gex) or {}
+        res["stamp"] = str(stamp)
+    except Exception as e:
+        print("ladder skipped:", type(e).__name__, e)
+    try:
+        import ladder
+        b = comb.get("5m") or []
+        res["rsi"] = ladder.rsi([x.c for x in b])
+        res["adx"] = ladder.adx([x.h for x in b], [x.l for x in b], [x.c for x in b])
+        fr = {"M5": [x.c for x in b], "M15": [x.c for x in comb.get("15m") or []],
+              "H1": [x.c for x in comb.get("1h") or []]}
+        fr["M30"] = [x.c for x in (comb.get("15m") or [])][1::2] if comb.get("15m") else []
+        res["chips"] = ladder.chips(fr)
+    except Exception as e:
+        print("indicators skipped:", type(e).__name__, e)
+    return res or None
+
+
 def export(api, out=OUT, now=None):
     now = now or datetime.now(NY)
     os.makedirs(out, exist_ok=True)
@@ -370,6 +395,7 @@ def export(api, out=OUT, now=None):
     bars5 = [b for b in comb["5m"] if int(b.t.timestamp()) % 300 == 0]
     levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts(),
                           extra=[("4 ساعات", agg_4h(comb["1h"])), ("15 دقيقة", comb["15m"])], comb5=comb["5m"])
+    levels["ladder"] = ladder_view(comb, levels["price"], now)
     with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
         json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
     last = comb["5m"][-1] if comb["5m"] else None
