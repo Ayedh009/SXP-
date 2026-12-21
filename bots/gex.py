@@ -11,6 +11,7 @@
   gex.signal_line(side, price)  سطر قصير يُضاف للإشارات (كول/بوت)
   gex.context_text(price)       نص للمحلل (المحزم)
 """
+import json
 import math
 import os
 import re
@@ -187,8 +188,121 @@ def compute(spot, stamp, opts, now, price=None):
             "call_wall": call_wall, "put_wall": put_wall, "magnet": magnet}
 
 
+# ───────────────────────── رسالتك (أنت ترسل الجاما للبوت) ─────────────────────────
+USER_FILE = "gex_user.json"
+USER_MAX_AGE = 15 * 60          # رسالتك تعتبر حديثة 15 دقيقة، وبعدها نرجع لـ CBOE
+_NUM = r"(-?[\d,]+(?:\.\d+)?)"
+
+
+def is_user_message(text):
+    return "gamma exposure update" in (text or "").lower()
+
+
+def _f(s):
+    return float(s.replace(",", ""))
+
+
+def parse_user(text, now=None):
+    """يقرأ رسالة الجاما بصيغتك ويرجع نفس شكل compute() أو None لو الرسالة ناقصة."""
+    now = now or datetime.now(NY)
+    t = " ".join((text or "").split())
+    low = t.lower()
+    i_call, i_put = low.find("top 5 call"), low.find("top 5 put")
+    if i_call < 0 or i_put < 0:
+        return None
+    row = re.compile(r"strike:\s*\$?([\d,]+(?:\.\d+)?)\s*\|\s*gamma:\s*" + _NUM, re.I)
+    top_c = [(_f(a), _f(b)) for a, b in row.findall(t[i_call:i_put])]
+    j = re.search(r"total call gamma", low)
+    top_p = [(_f(a), _f(b)) for a, b in row.findall(t[i_put:j.start() if j else len(t)])]
+    pm = re.search(r"current price:\s*\$?([\d,]+(?:\.\d+)?)", t, re.I)
+    if not top_c or not top_p or not pm:
+        return None
+    price = _f(pm.group(1))
+
+    def grab(label):
+        m = re.search(label + r":?\s*" + _NUM, t, re.I)
+        return _f(m.group(1)) if m else None
+
+    tc, tp, net = grab("total call gamma"), grab("total put gamma"), grab("net gamma")
+    tc = tc if tc is not None else sum(v for _, v in top_c)
+    tp = tp if tp is not None else sum(v for _, v in top_p)
+    net = net if net is not None else tc + tp
+    zm = re.search(r"zero gamma:\s*\$?([\d,]+(?:\.\d+)?)", t, re.I)
+    zg = _f(zm.group(1)) if zm else None
+    em = re.search(r"\((\d{8})\)", t)
+    try:
+        exp = datetime.strptime(em.group(1), "%Y%m%d").date() if em else now.date()
+    except ValueError:
+        exp = now.date()
+    above = [kv for kv in top_c if kv[0] >= price]
+    below = [kv for kv in top_p if kv[0] <= price]
+    mag = {}
+    for k, v in top_c + top_p:
+        if abs(k - price) <= price * 0.01:
+            mag[k] = mag.get(k, 0) + abs(v)
+    return {"exp": exp, "price": price, "cboe_spot": price, "stamp": None, "now": now, "top_c": top_c[:5],
+            "top_p": top_p[:5], "tc": tc, "tp": tp, "net": net, "zg": zg,
+            "pos": (price >= zg) if zg else net > 0,
+            "call_wall": (max(above, key=lambda kv: kv[1]) if above else top_c[0])[0],
+            "put_wall": (min(below, key=lambda kv: kv[1]) if below else top_p[0])[0],
+            "magnet": max(mag, key=mag.get) if mag else None, "user": True}
+
+
+def _save_user(c):
+    d = {k: v for k, v in c.items() if k not in ("now", "stamp")}
+    d["exp"] = str(c["exp"])
+    d["saved"] = time.time()
+    try:
+        with open(USER_FILE, "w", encoding="utf-8") as fh:
+            json.dump(d, fh, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def load_user(max_age=USER_MAX_AGE):
+    """آخر رسالة جاما أرسلتها (إذا حديثة) بنفس شكل compute()، أو None."""
+    try:
+        with open(USER_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if time.time() - d["saved"] > max_age:
+            return None
+        d["exp"] = datetime.strptime(d["exp"], "%Y-%m-%d").date()
+        d["now"], d["stamp"] = datetime.now(NY), None
+        d["top_c"] = [tuple(x) for x in d["top_c"]]
+        d["top_p"] = [tuple(x) for x in d["top_p"]]
+        return d
+    except Exception:
+        return None
+
+
+def handle_user(text, now=None):
+    """يستقبل رسالتك، يحفظها، ويرجع رد التحليل (أو None لو الرسالة ما انقرأت)."""
+    now = now or datetime.now(NY)
+    c = parse_user(text, now)
+    if not c:
+        return None
+    prev = load_user(max_age=3 * USER_MAX_AGE)
+    prev = {k: prev[k] for k in ("price", "net", "pos", "call_wall", "put_wall")} if prev else None
+    _save_user(c)
+    with _lock:
+        _cache.update(t=0.0, fail=0.0)
+    try:
+        lv = market_levels(now)
+    except Exception as e:
+        print("gex levels:", type(e).__name__, e)
+        lv = None
+    if lv and abs(lv["price"] - c["price"]) > 40:      # مصدرنا بعيد عن سعرك: نكتفي بسعرك
+        lv = None
+    lines = analysis(c, lv, prev)
+    return "📥 وصلت رسالة الجاما، هذي قراءتها:" + "\n" + "\n".join(lines[1:])
+
+
 def get(now=None, price=None, force=False):
-    """نتيجة محسوبة مع كاش 90 ثانية. يرجع None لو فشل الجلب (ولا يرمي خطأ) — يستخدمه البوت وقت الإشارات."""
+    """نتيجة محسوبة مع كاش 90 ثانية. يرجع None لو فشل الجلب (ولا يرمي خطأ) — يستخدمه البوت وقت الإشارات.
+    أرقامك (آخر رسالة أرسلتها خلال 15 دقيقة) لها الأولوية على CBOE."""
+    mine = load_user()
+    if mine:
+        return mine
     now = now or datetime.now(NY)
     with _lock:
         t = time.time()

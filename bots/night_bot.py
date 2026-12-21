@@ -266,6 +266,9 @@ def handle(state, message):
         elif not chart.send(ns, s.TG_TOKEN, chat, text, api):
             s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
         return
+    if gex.is_user_message(text):
+        s.tg_send(gex.handle_user(text) or "⏸️ ما قدرت أقرأ رسالة الجاما، تأكد إنها كاملة (الكول والبوت والسعر).", chat)
+        return
     if gex.is_command(text):
         try:
             s.tg_send(gex.report(tag=False)[0], chat)

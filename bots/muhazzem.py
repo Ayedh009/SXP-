@@ -111,7 +111,7 @@ def is_other_command(text):
     t = " ".join((text or "").strip().strip(".!?؟").lower().split())
     if not t:
         return False
-    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or gex.is_command(t) or chart.is_command(t)
+    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or gex.is_command(t) or gex.is_user_message(t) or chart.is_command(t)
                 or digital.is_command(t) or ask.parse(t)
                 or reports.parse(t) or reports.is_report(t) or t in flow.WORDS or t in HERO
                 or follow.parse(t))

@@ -2252,6 +2252,9 @@ class Bot:
                         elif not chart.send(ns, TG_TOKEN, chat, text, self.api):
                             tg_send("⏸️ ما قدرت أرسم الحين.", chat)
                         continue
+                    if gex.is_user_message(text):
+                        tg_send(gex.handle_user(text) or "⏸️ ما قدرت أقرأ رسالة الجاما، تأكد إنها كاملة (الكول والبوت والسعر).", chat)
+                        continue
                     if gex.is_command(text):
                         try:
                             tg_send(gex.report(tag=False)[0], chat)

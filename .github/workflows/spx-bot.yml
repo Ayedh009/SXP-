@@ -76,6 +76,12 @@ jobs:
           key: range-${{ github.run_id }}
           restore-keys: range-
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: gex_user.json
+          key: gexuser-${{ github.run_id }}
+          restore-keys: gexuser-
+
       - name: Run bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -121,6 +127,12 @@ jobs:
         with:
           path: range.json
           key: range-${{ github.run_id }}
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('gex_user.json') != ''
+        with:
+          path: gex_user.json
+          key: gexuser-${{ github.run_id }}
 
       - name: Save stats (trade and prediction logs)
         if: always()
