@@ -1,0 +1,85 @@
+name: GEX Bot
+
+# جاما SPX كل 10 دقايق (من الأحد 6 م إلى الجمعة 5:15 م نيويورك). كل تشغيلة تشغل التالية بنفسها،
+# والجدولة هنا للأمان فقط (لو انقطعت السلسلة) وبداية الأسبوع يوم الأحد.
+on:
+  schedule:
+    - cron: "5 22,23 * * 0"
+    - cron: "17 0,6,12,18 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      test_once:
+        description: "اكتب 1 لإرسال رسالة جاما تجريبية واحدة فقط"
+        required: false
+        default: ""
+
+concurrency:
+  group: gex-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install "requests>=2.31"
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: gex_state.json
+          key: gex-state-${{ github.run_id }}
+          restore-keys: gex-state-
+
+      # سيولتك اللي ترسلها بأمر "السيولة" عشان نربطها بجدران الجاما
+      - uses: actions/cache/restore@v4
+        with:
+          path: liquidity.json
+          key: liquidity-${{ github.run_id }}
+          restore-keys: liquidity-
+
+      - name: Run GEX bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_ONCE: ${{ github.event.inputs.test_once }}
+          GEX_INTERVAL_MIN: "10"
+        run: python -u bots/gex_bot.py
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('gex_state.json') != ''
+        with:
+          path: gex_state.json
+          key: gex-state-${{ github.run_id }}
+
+      # يشغل التشغيلة التالية بدون انتظار مواعيد GitHub
+      - name: Start next run
+        if: success() && github.event.inputs.test_once != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(python bots/gex_bot.py --chain-check)" = "yes" ]; then
+            gh workflow run gex-bot.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}"
+          fi
+
+      - name: Failure alert
+        if: failure() && github.event.inputs.test_once != '1'
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          id=$(echo "$TELEGRAM_CHAT_ID" | cut -d',' -f1 | xargs)
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${id}" \
+            --data-urlencode "text=⚠️ توقف بوت الجاما (GEX). راجع تبويب Actions في المستودع." > /dev/null

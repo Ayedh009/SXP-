@@ -1,0 +1,499 @@
+"""جاما SPX (Gamma Exposure): تجلب سلسلة أوبشن SPX من CBOE (مجاني وبدون مفتاح)، تحسب الجاما
+عند كل سترايك، وترسل نفس صيغة رسالتك مع قراءة تربطها بمستوياتك.
+
+الحساب:
+  جاما السترايك = جاما العقد × الـ Open Interest × 100 × السعر² × 0.01  (دولار لكل حركة 1%)
+  الكول موجب والبوت سالب (نفس اتجاه رسالتك). صافي الجاما = مجموع الكل.
+  Zero Gamma = السعر اللي ينقلب عنده مجموع الجاما من موجب لسالب (مسح أسعار حول السعر بحساب Black-Scholes).
+الاستخدام من البوتات:
+  gex.is_command(text)          أمر "جاما"
+  gex.report(now)               الرسالة الكاملة (جلب + حساب + ربط بالمستويات)
+  gex.signal_line(side, price)  سطر قصير يُضاف للإشارات (كول/بوت)
+  gex.context_text(price)       نص للمحلل (المحزم)
+"""
+import math
+import os
+import re
+import statistics
+import threading
+import time
+from collections import namedtuple
+from datetime import datetime, timedelta, time as dtime
+from zoneinfo import ZoneInfo
+
+import requests
+
+NY = ZoneInfo("America/New_York")
+TZ = ZoneInfo(os.getenv("GEX_TZ", "America/New_York"))      # توقيت سطر الوقت في الرسالة
+TZ_NAME = os.getenv("GEX_TZ_NAME", "نيويورك")
+SYSTEM_TAG = "🟣 نظام الجاما (GEX)"
+CBOE = "https://cdn.cboe.com/api/global/delayed_quotes/options/_SPX.json"
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/124 Safari/537.36", "Accept": "application/json"}
+WORDS = {"جاما", "الجاما", "gamma", "gex", "/gamma", "/gex", "جاما الان", "جاما الآن"}
+EXPIRY = os.getenv("GEX_EXPIRY", "").strip()      # فاضي = أقرب انتهاء | all = كل التواريخ | 20261221 = تاريخ محدد
+OPT = re.compile(r"^([A-Z]+)(\d{6})([CP])(\d{8})$")
+CACHE_SEC = 90
+Bar = namedtuple("Bar", "t o h l c")
+_lock = threading.Lock()
+_cache = {"t": 0.0, "fail": 0.0, "data": None}
+
+
+def is_command(text):
+    return (text or "").strip().lower() in WORDS
+
+
+# ───────────────────────── جلب سلسلة الأوبشن ─────────────────────────
+def _num(x):
+    try:
+        v = float(x)
+        return v if math.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _iv(x):
+    v = _num(x) or 0.0
+    return v / 100 if v > 3 else v
+
+
+def _stamp(x):
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f"):
+        try:
+            return datetime.strptime(str(x)[:26], fmt).replace(tzinfo=NY)
+        except ValueError:
+            continue
+    return None
+
+
+def fetch_chain():
+    """يرجع (سعر SPX من CBOE، وقت تحديث البيانات، صفوف الأوبشن)."""
+    last = None
+    for _ in range(3):
+        try:
+            r = requests.get(CBOE, headers=UA, timeout=30)
+            r.raise_for_status()
+            j = r.json()
+            d = j.get("data") or {}
+            rows = d.get("options") or []
+            if not rows:
+                raise ValueError("سلسلة الأوبشن فارغة")
+            spot = _num(d.get("current_price")) or _num(d.get("close")) or _num(d.get("prev_day_close"))
+            if not spot:
+                raise ValueError("ما وصل سعر SPX")
+            return spot, _stamp(j.get("timestamp") or d.get("last_trade_time")), rows
+        except Exception as e:
+            last = e
+            time.sleep(2)
+    raise RuntimeError(f"تعذر جلب سلسلة SPX من CBOE: {type(last).__name__}: {last}")
+
+
+def parse_rows(rows):
+    out = []
+    for o in rows:
+        m = OPT.match(str(o.get("option", "")))
+        if not m:
+            continue
+        try:
+            exp = datetime.strptime(m.group(2), "%y%m%d").date()
+        except ValueError:
+            continue
+        out.append({"exp": exp, "right": m.group(3), "k": int(m.group(4)) / 1000.0,
+                    "oi": _num(o.get("open_interest")) or 0.0, "iv": _iv(o.get("iv")),
+                    "gamma": _num(o.get("gamma")) or 0.0})
+    return out
+
+
+def pick_expiry(opts, now):
+    """أقرب انتهاء لم ينتهِ. بعد 4:15 م نيويورك ينتقل لليوم التالي."""
+    exps = sorted({o["exp"] for o in opts})
+    today = now.astimezone(NY)
+    for e in exps:
+        if e > today.date() or (e == today.date() and today.time() < dtime(16, 15)):
+            return e
+    return exps[-1] if exps else None
+
+
+# ───────────────────────── الحساب ─────────────────────────
+def bs_gamma(s, k, t, iv):
+    if min(s, k, t, iv) <= 0:
+        return 0.0
+    v = iv * math.sqrt(t)
+    d1 = (math.log(s / k) + 0.5 * iv * iv * t) / v
+    return math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi) / (s * v)
+
+
+def _years(exp, now):
+    end = datetime(exp.year, exp.month, exp.day, 16, 0, tzinfo=NY)
+    return max((end - now).total_seconds(), 1800) / (365 * 24 * 3600)     # نصف ساعة كحد أدنى لعقود نفس اليوم
+
+
+def _exposure(o, s, now):
+    g = bs_gamma(s, o["k"], _years(o["exp"], now), o["iv"]) if o["iv"] > 0 else o["gamma"]
+    return (1 if o["right"] == "C" else -1) * g * o["oi"] * 100 * s * s * 0.01
+
+
+def zero_gamma(s, opts, now):
+    """السعر اللي ينقلب عنده مجموع الجاما، الأقرب للسعر الحالي. None لو ما فيه تقاطع ضمن ±8%."""
+    live = [o for o in opts if o["oi"] > 0 and o["iv"] > 0]
+    if not live:
+        return None
+    grid = [s * (0.92 + 0.002 * i) for i in range(81)]
+    vals = [sum(_exposure(o, g, now) for o in live) for g in grid]
+    cross = []
+    for i in range(80):
+        a, b = vals[i], vals[i + 1]
+        if a == 0:
+            cross.append(grid[i])
+        elif a * b < 0:
+            cross.append(grid[i] + (grid[i + 1] - grid[i]) * a / (a - b))
+    return min(cross, key=lambda x: abs(x - s)) if cross else None
+
+
+def compute(spot, stamp, opts, now, price=None):
+    """يحسب كل شيء. price = السعر الحي (لو مختلف عن سعر CBOE مثل الليل)."""
+    price = price or spot
+    if EXPIRY.lower() == "all":
+        exp, chosen = "ALL", list(opts)
+    else:
+        if len(EXPIRY) == 8 and EXPIRY.isdigit():
+            exp = datetime.strptime(EXPIRY, "%Y%m%d").date()
+        else:
+            exp = pick_expiry(opts, now)
+        chosen = [o for o in opts if o["exp"] == exp]
+    if not chosen:
+        raise ValueError("ما لقيت عقود لتاريخ الانتهاء المطلوب")
+    calls, puts = {}, {}
+    for o in chosen:
+        if o["oi"] <= 0:
+            continue
+        x = _exposure(o, price, now)
+        side = calls if o["right"] == "C" else puts
+        side[o["k"]] = side.get(o["k"], 0.0) + x
+    top_c = sorted(calls.items(), key=lambda kv: -kv[1])[:5]
+    top_p = sorted(puts.items(), key=lambda kv: kv[1])[:5]
+    tc, tp = sum(calls.values()), sum(puts.values())
+    zg = zero_gamma(price, chosen, now)
+    above = [kv for kv in calls.items() if kv[0] >= price]
+    below = [kv for kv in puts.items() if kv[0] <= price]
+    call_wall = max(above, key=lambda kv: kv[1])[0] if above else (top_c[0][0] if top_c else None)
+    put_wall = min(below, key=lambda kv: kv[1])[0] if below else (top_p[0][0] if top_p else None)
+    mag = {k: abs(calls.get(k, 0)) + abs(puts.get(k, 0)) for k in set(calls) | set(puts)
+           if abs(k - price) <= price * 0.01}
+    magnet = max(mag, key=mag.get) if mag else None
+    return {"exp": exp, "price": price, "cboe_spot": spot, "stamp": stamp, "now": now,
+            "top_c": top_c, "top_p": top_p, "tc": tc, "tp": tp, "net": tc + tp, "zg": zg,
+            "pos": (price >= zg) if zg else (tc + tp) > 0,
+            "call_wall": call_wall, "put_wall": put_wall, "magnet": magnet}
+
+
+def get(now=None, price=None, force=False):
+    """نتيجة محسوبة مع كاش 90 ثانية. يرجع None لو فشل الجلب (ولا يرمي خطأ) — يستخدمه البوت وقت الإشارات."""
+    now = now or datetime.now(NY)
+    with _lock:
+        t = time.time()
+        if not force and _cache["data"] and t - _cache["t"] < CACHE_SEC:
+            return _cache["data"]
+        if not force and t - _cache["fail"] < 120:
+            return _cache["data"]
+        try:
+            spot, stamp, rows = fetch_chain()
+            _cache["data"] = compute(spot, stamp, parse_rows(rows), now, price)
+            _cache["t"] = t
+        except Exception as e:
+            print("gex:", type(e).__name__, e)
+            _cache["fail"] = t
+        return _cache["data"]
+
+
+# ───────────────────────── المستويات (Yahoo) ─────────────────────────
+def yahoo(symbol, interval="5m", rng="5d"):
+    err = None
+    for host in ("query1", "query2"):
+        try:
+            r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}",
+                             params={"interval": interval, "range": rng}, headers=UA, timeout=20)
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+            q = res["indicators"]["quote"][0]
+            out = []
+            for i, ts in enumerate(res.get("timestamp") or []):
+                o, h, l, c = q["open"][i], q["high"][i], q["low"][i], q["close"][i]
+                if None not in (o, h, l, c):
+                    out.append(Bar(datetime.fromtimestamp(ts, NY), o, h, l, c))
+            return out
+        except Exception as e:
+            err = e
+    raise RuntimeError(f"Yahoo {symbol}: {err}")
+
+
+def _rth(t):
+    return t.weekday() < 5 and dtime(9, 30) <= t.time() < dtime(16, 0)
+
+
+def _ema(vals, n):
+    k, e = 2 / (n + 1), vals[0]
+    for v in vals[1:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def market_levels(now):
+    """سعر SPX الحي (من ES ليلاً بعد تعديل الفرق) + مستويات أمس واليوم + الاتجاه + مناطق Call/Put. None لو تعذر."""
+    spx = [b for b in yahoo("^GSPC") if _rth(b.t)]
+    if not spx:
+        return None
+    last = spx[-1]
+    open_now = _rth(now) and now - last.t < timedelta(minutes=20)
+    if open_now:
+        day = [b for b in spx if b.t.date() == last.t.date()]
+        prev = [b for b in spx if b.t.date() < last.t.date()]
+        prev = [b for b in prev if b.t.date() == prev[-1].t.date()] if prev else []
+        bars, src = [b for b in spx], "SPX"
+    else:
+        es = yahoo("ES=F")
+        cash = {b.t: b.c for b in spx}
+        diffs = [b.c - cash[b.t] for b in es if b.t in cash][-12:]
+        if not diffs:
+            return None
+        basis = statistics.median(diffs)
+        bars = [Bar(b.t, b.o - basis, b.h - basis, b.l - basis, b.c - basis) for b in es]
+        since = datetime.combine(last.t.date(), dtime(16, 0), NY)
+        day = [b for b in bars if b.t >= since]
+        prev = [b for b in spx if b.t.date() == last.t.date()]
+        src = "ES محوّل إلى SPX"
+    if not prev or not day:
+        return None
+    closed = [b for b in bars if b.t + timedelta(minutes=5) <= now]
+    if len(closed) < 60:
+        return None
+    price = bars[-1].c
+    cl = [b.c for b in closed[-120:]]
+    e20, e50 = _ema(cl, 20), _ema(cl, 50)
+    trend = "up" if (e20 > e50 and price > e20) else "down" if (e20 < e50 and price < e20) else "range"
+    atr5 = statistics.mean(b.h - b.l for b in closed[-14:])
+    lv = {"price": price, "src": src, "trend": trend, "atr5": atr5, "age": (now - bars[-1].t).total_seconds() / 60,
+          "prev_high": max(b.h for b in prev), "prev_low": min(b.l for b in prev), "prev_close": prev[-1].c,
+          "day_high": max(b.h for b in day), "day_low": min(b.l for b in day),
+          "day_name": "اليوم" if open_now else "الليل", "call_zone": None, "put_zone": None}
+    try:
+        import zones
+        z = zones.read(closed, atr5 * 3, price, {"up": "up", "down": "down"}.get(trend, "range"))
+        if z:
+            lv["call_zone"], lv["put_zone"] = z.call, z.put
+    except Exception as e:
+        print("gex zones:", type(e).__name__)
+    return lv
+
+
+def named_levels(lv):
+    """كل المستويات المعروفة: (الاسم، السعر)."""
+    out = []
+    if lv:
+        n = lv["day_name"]
+        out += [("قمة أمس", lv["prev_high"]), ("قاع أمس", lv["prev_low"]), ("إغلاق أمس", lv["prev_close"]),
+                (f"قمة {n}", lv["day_high"]), (f"قاع {n}", lv["day_low"])]
+        if lv.get("call_zone") is not None:
+            out.append(("Call zone", lv["call_zone"]))
+        if lv.get("put_zone") is not None:
+            out.append(("Put zone", lv["put_zone"]))
+    try:
+        import liquidity
+        liq = liquidity.load(datetime.now(NY)) or {}
+        out += [("سيولتك كول", float(v)) for v in liq.get("calls", [])]
+        out += [("سيولتك بوت", float(v)) for v in liq.get("puts", [])]
+    except Exception:
+        pass
+    return out
+
+
+# ───────────────────────── الرسالة ─────────────────────────
+def _n(x):
+    return f"{x:,.0f}"
+
+
+def main_block(c):
+    t = c["now"].astimezone(TZ).strftime("%Y-%m-%d %H:%M:%S")
+    exp = c["exp"] if c["exp"] == "ALL" else c["exp"].strftime("%Y%m%d")
+    out = [f"📊 SPX Gamma Exposure Update ({exp})", f"🕒 {t}", f"💵 Current Price: ${c['price']:,.2f}", "",
+           "Top 5 Call Positions (Positive Gamma):"]
+    out += [f"- Strike: ${k:,.0f} | Gamma: {_n(v)}" for k, v in c["top_c"]]
+    out += ["", "Top 5 Put Positions (Negative Gamma):"]
+    out += [f"- Strike: ${k:,.0f} | Gamma: {_n(v)}" for k, v in c["top_p"]]
+    zg = f"${c['zg']:,.2f}" if c["zg"] else "غير متاح"
+    out += ["", f" Total Call Gamma: {_n(c['tc'])}", f" Total Put Gamma: {_n(c['tp'])}",
+            f"⚖️ Net Gamma: {_n(c['net'])}",
+            f"🎯 Zero Gamma: {zg} → {'🟢 Positive Gamma' if c['pos'] else '🔴 Negative Gamma'} "]
+    return "\n".join(out)
+
+
+def _near(c, lv):
+    base = lv["atr5"] * 1.5 if lv else c["price"] * 0.0008
+    return max(6.0, base)
+
+
+def link_lines(c, lv):
+    """يربط مستويات الجاما (الجدران والمغناطيس وصفر الجاما) بباقي المستويات إذا تلاقت."""
+    tol = max(5.0, _near(c, lv) * 0.8)
+    keys = [("جدار الكول", c["call_wall"]), ("جدار البوت", c["put_wall"]),
+            ("المغناطيس", c["magnet"]), ("صفر الجاما", c["zg"])]
+    others = named_levels(lv)
+    out = []
+    for name, k in keys:
+        if k is None:
+            continue
+        hit = [f"{n2} {v:,.0f}" for n2, v in others if abs(v - k) <= tol]
+        if hit:
+            out.append(f"• {name} {k:,.0f} يتوافق مع " + " + ".join(hit[:3]) + " ✅ تجمّع قوي")
+    return out[:4]
+
+
+def scenario(c, lv):
+    p, cw, pw, zg = c["price"], c["call_wall"], c["put_wall"], c["zg"]
+    near = _near(c, lv)
+    trend = lv["trend"] if lv else None
+    tr = {"up": "صاعد", "down": "هابط", "range": "متذبذب"}.get(trend, "")
+    lines = []
+    if c["pos"]:
+        if cw and 0 <= cw - p <= near:
+            lines.append(f"🔴 السعر عند جدار الكول {cw:,.0f}: مقاومة قوية، الأرجح رفض ونزول. لا تدخل كول جديد هنا")
+            side = "PUT"
+        elif pw and 0 <= p - pw <= near:
+            lines.append(f"🟢 السعر عند جدار البوت {pw:,.0f}: دعم قوي، الأرجح ارتداد للأعلى")
+            side = "CALL"
+        elif cw and p > cw:
+            lines.append(f"⚠️ السعر فوق جدار الكول {cw:,.0f}: الأرجح يرجع تحته ما لم يثبت فوقه بإغلاق ساعة")
+            side = "PUT"
+        elif pw and p < pw:
+            lines.append(f"⚠️ السعر تحت جدار البوت {pw:,.0f}: الأرجح يرجع فوقه ما لم يثبت تحته بإغلاق ساعة")
+            side = "CALL"
+        else:
+            lines.append(f"⚪ تماسك بين {pw:,.0f} و {cw:,.0f}: بيع قرب الأعلى وشراء قرب الأدنى، ولا تطارد الوسط"
+                         if cw and pw else "⚪ جاما موجبة: ميل للتماسك، لا تطارد الحركة")
+            side = None
+    else:
+        lines.append("⚡ جاما سالبة: الحركة تتسارع ولا يوجد ما يكبحها")
+        if pw and p - pw <= near:
+            lines.append(f"🔴 السعر عند جدار البوت {pw:,.0f}: كسره بإغلاق شمعة = هبوط سريع، والارتداد منه ضعيف")
+            side = "PUT"
+        elif cw and cw - p <= near:
+            lines.append(f"🟢 السعر عند جدار الكول {cw:,.0f}: اختراقه بإغلاق شمعة = صعود سريع")
+            side = "CALL"
+        else:
+            side = None
+    if side and trend in ("up", "down"):
+        want = "up" if side == "CALL" else "down"
+        lines.append(("✅ يوافق" if trend == want else "⚠️ عكس") + f" اتجاه 5 دقايق الحالي ({tr})")
+    return lines
+
+
+def analysis(c, lv, prev=None):
+    p = c["price"]
+    out = ["", "🧠 قراءة الجاما",
+           "النظام: " + ("🟢 موجبة — الأسعار تميل للتماسك والارتداد بين الجدران" if c["pos"]
+                         else "🔴 سالبة — الحركات تتسارع والاختراقات تكمل")]
+    walls = []
+    if c["call_wall"]:
+        walls.append(f"🧱 جدار الكول {c['call_wall']:,.0f} ({c['call_wall'] - p:+.0f})")
+    if c["put_wall"]:
+        walls.append(f"جدار البوت {c['put_wall']:,.0f} ({c['put_wall'] - p:+.0f})")
+    if walls:
+        out.append("  |  ".join(walls))
+    if c["magnet"]:
+        out.append(f"🧲 المغناطيس (أكبر تجمع) {c['magnet']:,.0f} ({c['magnet'] - p:+.0f})")
+    if c["zg"]:
+        out.append(f"⚖️ صفر الجاما {c['zg']:,.0f} ({c['zg'] - p:+.0f}): "
+                   + ("كسره لتحت يحوّل السوق لجاما سالبة وتتسارع الحركة" if c["pos"]
+                      else "الرجوع فوقه يهدّي السوق ويرجع التماسك"))
+    links = link_lines(c, lv)
+    if links:
+        out += ["", "🔗 الربط بمستوياتك"] + links
+    out += ["", "🎯 السيناريو"] + scenario(c, lv)
+    if prev:
+        d = []
+        if prev.get("net"):
+            d.append(f"صافي الجاما {(c['net'] - prev['net']) / abs(prev['net']) * 100:+.0f}%")
+        d.append(f"السعر {p - prev['price']:+.1f}")
+        for key, name in (("call_wall", "جدار الكول"), ("put_wall", "جدار البوت")):
+            if prev.get(key) and c[key] and prev[key] != c[key]:
+                d.append(f"{name} {prev[key]:,.0f}→{c[key]:,.0f}")
+        if prev.get("pos") is not None and prev["pos"] != c["pos"]:
+            d.append("⚠️ تغيّر النظام إلى " + ("موجبة 🟢" if c["pos"] else "سالبة 🔴"))
+        out += ["", "↔️ منذ آخر تحديث: " + " | ".join(d)]
+    if c["stamp"]:
+        age = (c["now"] - c["stamp"]).total_seconds() / 60
+        out.append(f"📡 CBOE: تحديث {c['stamp'].astimezone(TZ).strftime('%H:%M')} ({TZ_NAME}) — عمر البيانات {max(age, 0):.0f} د"
+                   + (" ⚠️ متأخرة" if age > 25 else ""))
+    if lv:
+        out.append(f"💵 السعر من {lv['src']} (عمر آخر شمعة {max(lv['age'], 0):.0f} د)")
+    return out
+
+
+def brief(c):
+    return {k: c[k] for k in ("price", "net", "pos", "call_wall", "put_wall")}
+
+
+def report(now=None, prev=None, tag=True):
+    """يرجع (النص الكامل، c). يرمي خطأ لو فشل الجلب — البوت المستقل ينبّه عليه.
+    tag=False لردود الأوامر داخل بوت النهار والليل (هم يضيفون اسم النظام)."""
+    now = now or datetime.now(NY)
+    spot, stamp, rows = fetch_chain()
+    try:
+        lv = market_levels(now)
+    except Exception as e:
+        print("gex levels:", type(e).__name__, e)
+        lv = None
+    price = lv["price"] if lv and abs(lv["price"] - spot) < 150 else None   # فرق كبير = مصدر غلط، نرجع لسعر CBOE
+    c = compute(spot, stamp, parse_rows(rows), now, price)
+    with _lock:
+        _cache.update(t=time.time(), data=c)
+    return (f"{SYSTEM_TAG}\n" if tag else "") + main_block(c) + "\n" + "\n".join(analysis(c, lv if price else None, prev)), c
+
+
+# ───────────────────────── ربط مع الإشارات والمحلل ─────────────────────────
+def signal_line(side, price):
+    """سطر جاما يضاف لإشارة CALL أو PUT. فاضي لو البيانات غير متاحة. تنبيه فقط، ما يلغي الإشارة."""
+    c = get()
+    if not c or not price:
+        return ""
+    try:
+        near = max(6.0, price * 0.0008)
+        reg = "جاما موجبة 🟢" if (price >= c["zg"] if c["zg"] else c["net"] > 0) else "جاما سالبة 🔴"
+        cw, pw = c["call_wall"], c["put_wall"]
+        up = cw - price if cw and cw >= price else None
+        dn = price - pw if pw and pw <= price else None
+        head = f"⚡ {reg}"
+        if cw:
+            head += f" | جدار كول {cw:,.0f} ({cw - price:+.0f})"
+        if pw:
+            head += f" | جدار بوت {pw:,.0f} ({pw - price:+.0f})"
+        if side == "CALL":
+            if up is not None and up < near:
+                tip = "⚠️ جدار الكول لاصق بالسعر: الصعود غالباً يتوقف عنده"
+            elif dn is not None and dn < near:
+                tip = "✅ السعر على جدار البوت (دعم) والمساحة للأعلى مفتوحة"
+            else:
+                tip = f"مساحة للجدار الأعلى +{up:.0f} نقطة" if up is not None else "السعر فوق جدار الكول: حذر"
+        elif side == "PUT":
+            if dn is not None and dn < near:
+                tip = "⚠️ جدار البوت لاصق بالسعر: الهبوط غالباً يتوقف عنده"
+            elif up is not None and up < near:
+                tip = "✅ السعر على جدار الكول (مقاومة) والمساحة للأسفل مفتوحة"
+            else:
+                tip = f"مساحة للجدار الأدنى -{dn:.0f} نقطة" if dn is not None else "السعر تحت جدار البوت: حذر"
+        else:
+            tip = ""
+        return "\n" + head + ("\n" + tip if tip else "")
+    except Exception:
+        return ""
+
+
+def context_text(price=None):
+    c = get()
+    if not c:
+        return ""
+    p = price or c["price"]
+    zg = f"{c['zg']:,.0f}" if c["zg"] else "؟"
+    return (f"الجاما ({c['exp'] if c['exp'] == 'ALL' else c['exp'].strftime('%Y-%m-%d')}): "
+            f"{'موجبة' if c['pos'] else 'سالبة'} | صافي {c['net'] / 1e9:+.2f} مليار | صفر الجاما {zg}\n"
+            f"جدار الكول {c['call_wall'] or 0:,.0f} | جدار البوت {c['put_wall'] or 0:,.0f} | المغناطيس {c['magnet'] or 0:,.0f} | السعر {p:,.1f}")

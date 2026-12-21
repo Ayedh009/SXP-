@@ -22,6 +22,7 @@ import digital
 import night_trades
 import flow
 import follow
+import gex
 import liquidity
 import madaa
 import muhazzem
@@ -264,6 +265,12 @@ def handle(state, message):
             s.tg_send(digital.message(ns), chat)
         elif not chart.send(ns, s.TG_TOKEN, chat, text, api):
             s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
+        return
+    if gex.is_command(text):
+        try:
+            s.tg_send(gex.report(tag=False)[0], chat)
+        except Exception as e:
+            s.tg_send(f"⏸️ ما قدرت أجلب الجاما الحين ({type(e).__name__})، أعد المحاولة بعد دقيقة.", chat)
         return
     if zones.is_command(text):
         ns = snapshot()

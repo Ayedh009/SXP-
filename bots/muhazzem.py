@@ -21,6 +21,7 @@ import chart
 import digital
 import flow
 import follow
+import gex
 import liquidity
 import reports
 import zones
@@ -110,7 +111,7 @@ def is_other_command(text):
     t = " ".join((text or "").strip().strip(".!?؟").lower().split())
     if not t:
         return False
-    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or chart.is_command(t)
+    return bool(t.startswith("/") or liquidity.is_command(t) or zones.is_command(t) or gex.is_command(t) or chart.is_command(t)
                 or digital.is_command(t) or ask.parse(t)
                 or reports.parse(t) or reports.is_report(t) or t in flow.WORDS or t in HERO
                 or follow.parse(t))
@@ -212,6 +213,7 @@ def context(api, ns, follows, chat, now):
     add("التحليل الرقمي", lambda: digital.message(ns))
     add("التجميع والتصريف", lambda: (lambda r: flow.message(r) if r else "")(flow.read(ns.closed, ns.atr5)))
     add("سيولة الأوبشن (أرسلها المتداول)", lambda: "\n".join(liquidity.lines(liquidity.load(now) or {}, ns.price)))
+    add("جاما الأوبشن (جدران وصفر الجاما)", lambda: gex.context_text(ns.price))
     add("عقود المتداول المفتوحة", lambda: "\n\n".join(
         follow.status(f, ns, now) for f in follows.values() if f.get("chat") == chat))
     add("آخر 24 شمعة 5 دقايق (وقت نيويورك، فتح أعلى أدنى إغلاق)", lambda: "\n".join(
