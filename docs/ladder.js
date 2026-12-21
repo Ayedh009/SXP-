@@ -52,9 +52,9 @@
     h += "<div class='fc " + (side === "put" ? "pr" : "cg") + "'>" + (side ? (side === "call" ? "صعود CALL" : "هبوط PUT") : "محايد") +
       (p ? " — نراقب " + f1(p.level) : "") + "</div>";
     if (p) h += "<div class='cond'>نحتاج ثبات السعر " + (side === "call" ? "فوق " : "تحت ") + f1(p.level) + " • الأهداف " + f1(p.t1) + " / " + f1(p.t2) + " • الوقف " + f1(p.stop) + "</div>";
-    h += "<ul class='chk'>" + (sc.votes || []).map(function (v) {
-      return "<li class='" + (v.v > 0 ? "y" : v.v < 0 ? "n" : "z") + "'><span>" + (v.v > 0 ? "✓" : v.v < 0 ? "✗" : "–") + "</span>" + esc(v.name) + "</li>";
-    }).join("") + "</ul>";
+    h += "<div class='chk'>" + (sc.votes || []).map(function (v) {
+      return "<span class='" + (v.v > 0 ? "y" : v.v < 0 ? "n" : "z") + "'>" + esc(v.name) + " " + (v.v > 0 ? "✓" : v.v < 0 ? "✗" : "–") + "</span>";
+    }).join("") + "</div>";
     var up = sc.ups && sc.ups[0], dn = sc.downs && sc.downs[0];
     if (up && dn && px) {
       var pct = Math.max(0, Math.min(100, (px - dn.price) / (up.price - dn.price) * 100));
@@ -64,7 +64,7 @@
     var L = D.ladder || {};
     if (L.adx != null || L.rsi != null) {
       var buy = call >= put;
-      h += "<div class='ts'><b>قوة الاتجاه</b> ADX " + f1(L.adx) + " • RSI " + f1(L.rsi) + "<div>" +
+      h += "<div class='ts'><div class='tiles'><div><small>ADX</small><b>" + (L.adx == null ? "—" : Math.round(L.adx)) + "</b></div><div><small>RSI</small><b>" + (L.rsi == null ? "—" : Math.round(L.rsi)) + "</b></div></div><div class='verdict'>" +
         (L.adx != null && L.adx < 20 ? "الاتجاه ضعيف — السوق عرضي" : buy ? "المشترون مسيطرون — ميل للشراء (CALL)" : "البائعون مسيطرون — ميل للبيع (PUT)") + "</div></div>";
     }
     el.innerHTML = h;
@@ -79,10 +79,10 @@
     });
     el.innerHTML = rows.map(function (r) {
       var cw = Math.round(r[1] / mx * 50), pw = Math.round(-r[2] / mx * 50);
-      return "<div class='lr" + (r[0] === near ? " cur" : "") + "'><span class='k'>" + r[0] + "</span>" +
+      return "<div class='lr" + (r[0] === near ? " cur" : "") + "'><span class='k'>" + r[0] + "</span><div class='mid'>" +
         "<div class='bars'><i class='p' style='width:" + pw + "%'></i><i class='c' style='width:" + cw + "%'></i></div>" +
-        "<span class='n'><b class='cg'>" + money(r[1]) + "</b><b class='pr'>" + money(r[2]) + "</b><b class='" + (r[3] >= 0 ? "cg" : "pr") + "'>" + money(r[3]) + "</b></span>" +
-        (lv[r[0]] ? "<em>" + esc(lv[r[0]].slice(0, 2).join(" • ")) + "</em>" : "") + "</div>";
+        "<div class='n'><b class='cg'>" + money(r[1]) + "</b><b class='pr'>" + money(r[2]) + "</b><b class='" + (r[3] >= 0 ? "cg" : "pr") + "'>" + money(r[3]) + "</b>" +
+        (lv[r[0]] ? "<em>" + esc(lv[r[0]].slice(0, 2).join(" • ")) + "</em>" : "") + "</div></div></div>";
     }).join("");
     $("ladNote").textContent = "انتهاء " + D.ladder.exp + " • بيانات CBOE متأخرة ~15 دقيقة • " + (tab === "liq" ? "السيولة = العقود المفتوحة × سعر العقد" : tab === "gex" ? "تعرض الجاما بالدولار" : "حجم التداول × سعر العقد");
   }

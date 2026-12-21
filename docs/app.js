@@ -464,16 +464,27 @@
           if (y !== null && y > 8 && y < h - 28) items.push({ y: y, t: t });
         });
         items.sort(function (a, b) { return a.y - b.y; }); S.tdrawn = items.length;
-        var prev = -99; items.forEach(function (it) { it.ly = Math.max(it.y, prev + 15); prev = it.ly; });
-        ctx.font = "bold 12.5px system-ui,Tahoma,sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.direction = "rtl"; ctx.lineJoin = "round";
+        var prev = -99; items.forEach(function (it) { it.ly = Math.max(it.y, prev + 26); prev = it.ly; });
+        ctx.font = "bold 12px system-ui,Tahoma,sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
         items.forEach(function (it) {
-          ctx.lineWidth = 3.5; ctx.strokeStyle = "rgba(11,18,32,.92)"; ctx.strokeText(it.t.title, rx, it.ly);
-          ctx.fillStyle = it.t.color; ctx.fillText(it.t.title, rx, it.ly);
+          var txt = it.t.title + " — " + L.fmt(it.t.price, 1), wd = ctx.measureText(txt).width + 18, x1 = 12 + wd, y0 = it.ly - 11;
+          ctx.fillStyle = "rgba(11,18,32,.82)"; ctx.strokeStyle = it.t.color; ctx.lineWidth = 1.5;
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(12, y0, wd, 22, 7); else ctx.rect(12, y0, wd, 22); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = it.t.color; ctx.fillText(txt, x1 - 9, it.ly + 1);
         });
       }
     }
     requestAnimationFrame(frame);
   }
+
+  var chipSig = "";
+  function chipsLoop() {
+    var el = $("lgChips"); if (!el) return;
+    var seen = {}, arr = S.tags.filter(function (t) { var k = t.title + t.price; if (seen[k]) return false; seen[k] = 1; return true; }).sort(function (a, b) { return b.price - a.price; });
+    var sg = arr.map(function (t) { return t.title + t.price; }).join("|"); if (sg === chipSig) return; chipSig = sg;
+    el.innerHTML = arr.map(function (t) { return "<span class='lc'>" + esc(t.title) + " " + L.fmt(t.price, 1) + "<i style='background:" + t.color + "'></i></span>"; }).join("");
+  }
+  setInterval(chipsLoop, 1500);
 
   /* مؤقت إغلاق الشمعة تحت آخر سعر مثل TradingView */
   function timerTick() {
@@ -735,8 +746,9 @@
     $("pauseBtn").onclick = function () {
       S.paused = !S.paused; $("pauseBtn").textContent = S.paused ? "▶ استئناف" : "⏸ إيقاف مؤقت"; $("pauseBtn").classList.toggle("on", S.paused);
     };
-    $("popBtn").onclick = function () { window.open(location.pathname + "?chart=1&tf=" + S.tf, "_blank"); };
-    if (/[?&]chart=1/.test(location.search)) { document.body.classList.add("chartonly"); document.querySelector(".chartcard").classList.add("full"); $("zfull").style.display = "none"; setTimeout(function () { S.sig = ""; }, 100); }
+    $("popBtn").onclick = function () { location.href = location.pathname + "?chart=1&tf=" + S.tf; };
+    $("backBtn").onclick = function () { location.href = location.pathname; };
+    if (/[?&]chart=1/.test(location.search)) { document.body.classList.add("chartonly"); document.querySelector(".chartcard").classList.add("full"); $("zfull").style.display = "none"; $("backBtn").style.display = "block"; setTimeout(function () { S.sig = ""; }, 100); }
     renderMenu();
     $("menuBtn").addEventListener("click", function (e) { e.stopPropagation(); $("menu").classList.toggle("open"); });
     $("menu").addEventListener("click", function (e) {
