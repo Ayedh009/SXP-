@@ -346,13 +346,33 @@ def to_ns(cs):
     return [SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v) for c in cs]
 
 
+def _chain_via_worker():
+    """CBOE يرفض خوادم GitHub، فنمرّ عبر Cloudflare Worker الخاص بالمستخدم (PROXY_URL في docs/config.js)."""
+    import re
+    import requests
+    cfg = open(os.path.join(ROOT, "docs", "config.js"), encoding="utf-8").read()
+    m = re.search(r'PROXY_URL\s*:\s*"([^"]+)"', cfg)
+    if not m:
+        raise RuntimeError("لا يوجد PROXY_URL")
+    r = requests.get(m.group(1).rstrip("/") + "/?cboe=1", timeout=40)
+    r.raise_for_status()
+    j = r.json()
+    rows = (j.get("data") or {}).get("options") or []
+    if not rows:
+        raise RuntimeError("الوسيط لم يرجع سلسلة أوبشن (حدّث كود الـ Worker)")
+    return j.get("timestamp"), rows
+
+
 def ladder_view(comb, price, now):
     """سلم السيولة + ADX/RSI + اتجاه الأطر. أي فشل يرجع None بدل ما يوقف التصدير."""
     res = {}
     try:
         import ladder
         import gex
-        _, stamp, rows = gex.fetch_chain()
+        try:
+            _, stamp, rows = gex.fetch_chain()
+        except Exception:
+            stamp, rows = _chain_via_worker()
         res = ladder.build(rows, price, now, gex) or {}
         res["stamp"] = str(stamp)
     except Exception as e:

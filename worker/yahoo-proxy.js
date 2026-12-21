@@ -10,6 +10,11 @@ export default {
     const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET", "Cache-Control": "public, max-age=3" };
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     const u = new URL(request.url);
+    if (u.searchParams.get("cboe") === "1") {                       // سلسلة أوبشن SPX من CBOE (للسلم)
+      const c = await fetch("https://cdn.cboe.com/api/global/delayed_quotes/options/_SPX.json",
+        { headers: { "User-Agent": "Mozilla/5.0" }, cf: { cacheTtl: 60 } });
+      return new Response(c.body, { status: c.status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "public, max-age=60" } });
+    }
     const symbol = u.searchParams.get("symbol") || "^GSPC";
     const interval = u.searchParams.get("interval") || "1m";
     const range = u.searchParams.get("range") || "1d";
