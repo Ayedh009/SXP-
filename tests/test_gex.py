@@ -2,7 +2,9 @@
 import math
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bots"))
@@ -76,6 +78,27 @@ class WallAlertTest(unittest.TestCase):
     def test_breakout_is_not_rejection(self):
         out = gex.wall_alerts({}, self.ns(7354, 7347, 7355, 7346, 7354), self.C)
         self.assertFalse(any("إشارة بوت (PUT)" in m for m in out))
+
+
+class NightPriceTest(unittest.TestCase):
+    MSG = ("SPX Gamma Exposure Update (20261222) Current Price: $7,349.16 Top 5 Call Positions - Strike: $7,350 | "
+           "Gamma: 645 - Strike: $7,325 | Gamma: 307 Top 5 Put Positions - Strike: $7,300 | Gamma: -311 "
+           "- Strike: $7,260 | Gamma: -258 Total Call Gamma: 952 Zero Gamma: $7,308.04")
+
+    def reply(self, when, live):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(gex, "USER_FILE", os.path.join(d, "u.json")), \
+                mock.patch.object(gex, "market_levels", lambda now: None), \
+                mock.patch.object(gex, "publish_async", lambda *a: None):
+            return gex.handle_user(self.MSG, when, live)
+
+    def test_night_uses_live_price(self):
+        out = self.reply(datetime(2026, 12, 22, 0, 30, tzinfo=gex.NY), 7306.0)
+        self.assertIn("جدار الكول 7,325 (+19)", out)
+        self.assertIn("سالبة", out)
+
+    def test_day_keeps_message_price(self):
+        out = self.reply(datetime(2026, 12, 22, 10, 30, tzinfo=gex.NY), 7306.0)
+        self.assertIn("جدار الكول 7,350 (+1)", out)
 
 
 if __name__ == "__main__":

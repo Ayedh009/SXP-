@@ -286,6 +286,21 @@ def price_line(price, live=None, lv=None):
     return f"💵 سعر SPX الحالي: {now_price:,.2f}{extra}"
 
 
+def reprice(c, price):
+    """نفس رسالتك لكن على سعر ثاني: يعيد تحديد الجدران والمغناطيس ونوع الجاما."""
+    above = [kv for kv in c["top_c"] if kv[0] >= price]
+    below = [kv for kv in c["top_p"] if kv[0] <= price]
+    mag = {}
+    for k, v in c["top_c"] + c["top_p"]:
+        if abs(k - price) <= price * 0.01:
+            mag[k] = mag.get(k, 0) + abs(v)
+    return {**c, "price": price,
+            "pos": (price >= c["zg"]) if c["zg"] else c["net"] > 0,
+            "call_wall": (max(above, key=lambda kv: kv[1]) if above else c["top_c"][0])[0],
+            "put_wall": (min(below, key=lambda kv: kv[1]) if below else c["top_p"][0])[0],
+            "magnet": max(mag, key=mag.get) if mag else None}
+
+
 def handle_user(text, now=None, live=None):
     """يستقبل رسالتك، يحفظها، ويرجع رد التحليل (أو None لو الرسالة ما انقرأت)."""
     now = now or datetime.now(NY)
@@ -303,6 +318,13 @@ def handle_user(text, now=None, live=None):
         print("gex levels:", type(e).__name__, e)
         lv = None
     head = price_line(c["price"], live, lv)
+    now_price = live or (lv["price"] if lv else None)
+    # خارج الجلسة سعر رسالتك ثابت على الإغلاق، فنحسب كل شيء على السعر اللحظي
+    if not _rth(now) and now_price and abs(now_price - c["price"]) <= 150:
+        c = reprice(c, now_price)
+        if lv and live:
+            lv = {**lv, "price": live, "src": "Hyperliquid محوّل إلى SPX", "age": 0}
+        head += "\n📌 الحساب تحت على السعر اللحظي"
     if lv and abs(lv["price"] - c["price"]) > 40:      # مصدرنا بعيد عن سعرك: نكتفي بسعرك
         lv = None
     lines = analysis(c, lv, prev)
