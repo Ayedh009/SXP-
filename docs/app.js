@@ -484,6 +484,13 @@
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
+  /* شموع 5 دقائق لحظية (محولة إلى SPX) تستخدمها خريطة الجاما */
+  window.liveFive = function (fromSec) {
+    return (S.offset != null ? Promise.resolve(S.offset) : computeOffset()).then(function (off) {
+      if (off === null) throw new Error("no offset");
+      return hlCandles("5m", fromSec).then(function (a) { return a.map(function (b) { return shifted(b, off); }); });
+    });
+  };
   function setPrice(p, t) {
     if (S.paused) return;
     var prev = S.lastPx;

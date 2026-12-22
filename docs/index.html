@@ -81,7 +81,16 @@
     </section>
     <section class="card" id="gmapCard">
       <h2>خريطة الجاما <small id="mapSt" class="gmage"></small></h2>
-      <div class="gmap"><canvas id="gmap"></canvas></div>
+      <div class="gmap" id="gmapBox">
+        <div id="gmChart"></div><canvas id="gmap"></canvas>
+        <div class="gmctl">
+          <button id="gmIn" type="button" title="تكبير">＋</button><button id="gmOut" type="button" title="تصغير">－</button>
+          <button id="gmFit" type="button" title="آخر شمعة">⟲</button><button id="gmBars" type="button" class="on" title="أعمدة C و P">▤</button>
+          <button id="gmFull" type="button" title="ملء الشاشة">⤢</button>
+        </div>
+        <div id="gmLive"></div>
+        <div id="gmLeg"></div>
+      </div>
       <small class="hint" id="mapNote">C1 و P1 أقوى جدار، وطول الذيل بحجم الجاما.</small>
     </section>
     <section class="card">
