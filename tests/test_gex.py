@@ -46,5 +46,37 @@ class GexTest(unittest.TestCase):
             self.assertIn(part, text)
 
 
+class WallAlertTest(unittest.TestCase):
+    C = {"top_c": [(7350, 9.0)], "top_p": [(7300, -9.0)], "pos": True, "zg": 7320}
+
+    def ns(self, price, o, h, l, c):
+        from types import SimpleNamespace as N
+        bar = N(t=datetime(2026, 12, 21, 9, 55, tzinfo=gex.NY), o=o, h=h, l=l, c=c)
+        return N(price=price, now=datetime(2026, 12, 21, 10, 1, tzinfo=gex.NY), closed=[bar], stale=False)
+
+    def test_near_once(self):
+        state, ns = {}, self.ns(7346, 7340, 7345, 7339, 7344)
+        self.assertIn("قرب من جدار الكول", gex.wall_alerts(state, ns, self.C)[0])
+        self.assertEqual(gex.wall_alerts(state, ns, self.C), [])
+
+    def test_far_is_quiet(self):
+        self.assertEqual(gex.wall_alerts({}, self.ns(7325, 7324, 7327, 7322, 7325), self.C), [])
+
+    def test_call_wall_rejection_is_put(self):
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        out = gex.wall_alerts(state, ns, self.C)
+        self.assertIn("PUT", out[0])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(gex.wall_alerts(state, ns, self.C), [])
+
+    def test_put_wall_rejection_is_call(self):
+        out = gex.wall_alerts({}, self.ns(7306, 7303, 7307, 7299, 7306), self.C)
+        self.assertIn("CALL", out[0])
+
+    def test_breakout_is_not_rejection(self):
+        out = gex.wall_alerts({}, self.ns(7354, 7347, 7355, 7346, 7354), self.C)
+        self.assertFalse(any("إشارة بوت (PUT)" in m for m in out))
+
+
 if __name__ == "__main__":
     unittest.main()

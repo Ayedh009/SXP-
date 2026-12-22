@@ -626,6 +626,74 @@ def report(now=None, prev=None, tag=True):
     return (f"{SYSTEM_TAG}\n" if tag else "") + main_block(c) + "\n" + "\n".join(lines), c
 
 
+# ───────────────────────── تنبيه القرب من الجدار وإشارة الرفض ─────────────────────────
+WALL_NEAR = 5.0        # تنبيه لما يكون السعر على بعد 5 نقاط من الجدار
+WALL_REARM = 15.0      # ما يتكرر تنبيه نفس الجدار إلا بعد ما يبتعد السعر 15 نقطة
+WALL_TOUCH = 2.0       # الشمعة تعتبر وصلت الجدار لو بقي عليه نقطتين أو أقل
+WALL_COOLDOWN = 30 * 60     # نص ساعة بين إشارتين لنفس الجهة
+
+
+def _wall(c, side, ref):
+    """أقوى جدار كول فوق السعر المرجعي، أو أقوى جدار بوت تحته."""
+    if side == "CALL":
+        ks = [k for k, _ in c["top_c"] if k >= ref - WALL_TOUCH]      # top_c مرتبة من الأقوى
+    else:
+        ks = [k for k, _ in c["top_p"] if k <= ref + WALL_TOUCH]
+    return ks[0] if ks else None
+
+
+def wall_alerts(state, ns, c=None):
+    """يرجع قائمة رسائل: قرب من الجدار، أو رفض منه (جدار الكول = إشارة PUT، جدار البوت = إشارة CALL)."""
+    c = c or get()
+    if not c or getattr(ns, "stale", False) or not ns.closed:
+        return []
+    out = []
+    price, now = ns.price, ns.now.timestamp()
+    near, last_sig = state.setdefault("near", {}), state.setdefault("sig", {})
+    regime = "جاما موجبة 🟢" if c["pos"] else "جاما سالبة 🔴 (الاختراق وارد أكثر، خفف)"
+
+    bar = ns.closed[-1]
+    fresh = now - (bar.t.timestamp() + 300) < 300
+    for wall_side, signal in (("CALL", "PUT"), ("PUT", "CALL")):
+        name = "جدار الكول" if wall_side == "CALL" else "جدار البوت"
+
+        # 1) رفض من الجدار: شمعة 5 دقايق وصلته وسكرت راجعة عنه
+        k = _wall(c, wall_side, bar.o)
+        if fresh and k is not None:
+            if wall_side == "CALL":
+                rejected = bar.o < k and bar.h >= k - WALL_TOUCH and bar.c <= k - 1 and bar.c < bar.o
+                stop = max(bar.h, k) + 2
+            else:
+                rejected = bar.o > k and bar.l <= k + WALL_TOUCH and bar.c >= k + 1 and bar.c > bar.o
+                stop = min(bar.l, k) - 2
+            still = price < k if wall_side == "CALL" else price > k      # لو رجع اخترق ما نرسل
+            if rejected and still and now - last_sig.get(signal, 0) >= WALL_COOLDOWN:
+                last_sig[signal] = now
+                near[f"{wall_side}{k:.0f}"] = True
+                lines = [f"{'🔴 إشارة بوت (PUT)' if signal == 'PUT' else '🟢 إشارة كول (CALL)'} — رفض من {name} {k:,.0f}",
+                         f"السعر {price:,.1f} | شمعة 5د وصلت {bar.h if wall_side == 'CALL' else bar.l:,.1f} وسكرت {bar.c:,.1f}",
+                         f"🛑 الوقف: إغلاق {'فوق' if signal == 'PUT' else 'تحت'} {stop:,.0f}"]
+                zg = c["zg"]
+                if zg and (zg < price - 3 if signal == "PUT" else zg > price + 3):
+                    lines.append(f"🎯 الهدف الأول: صفر الجاما {zg:,.0f}")
+                lines += [f"⚡ {regime}", "⚠️ إشارة جديدة تحت التجربة"]
+                out.append("\n".join(lines))
+                continue
+
+        # 2) السعر قرب من الجدار
+        for key in [x for x in near if x.startswith(wall_side)]:
+            if abs(price - float(key[len(wall_side):])) > WALL_REARM:
+                del near[key]
+        k = _wall(c, wall_side, price)
+        if k is not None and abs(k - price) <= WALL_NEAR and f"{wall_side}{k:.0f}" not in near:
+            near[f"{wall_side}{k:.0f}"] = True
+            watch = "رفض = إشارة بوت" if wall_side == "CALL" else "رفض = إشارة كول"
+            out.append(f"⚠️ السعر قرب من {name} {k:,.0f}\n"
+                       f"السعر {price:,.1f} | باقي {abs(k - price):.1f} نقطة\n"
+                       f"انتظر إغلاق شمعة 5د: {watch}\n⚡ {regime}")
+    return out
+
+
 # ───────────────────────── ربط مع الإشارات والمحلل ─────────────────────────
 def signal_line(side, price):
     """سطر جاما يضاف لإشارة CALL أو PUT. فاضي لو البيانات غير متاحة. تنبيه فقط، ما يلغي الإشارة."""

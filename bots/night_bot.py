@@ -346,6 +346,11 @@ def main():
                 ns = snapshot()
                 if ns:
                     follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
+                    try:                # القرب من جدار الجاما ورفضه
+                        for msg in gex.wall_alerts(state.setdefault("walls", {}), ns):
+                            s.tg_send(msg)
+                    except Exception as e:
+                        print("gex walls:", type(e).__name__, e)
                     try:
                         night_trades.step(state, ns, datetime.now(s.NY))
                     except Exception as e:

@@ -743,6 +743,7 @@ SIGMA_RESULT_AR = {"HIT": "حققت الحركة المتوقعة ✅", "MISS": 
 class Bot:
     def __init__(self):
         self.trend_dir = 0
+        self.walls = {}          # تنبيهات جدار الجاما
         self.candle_seen = set()
         self.api = Yahoo()
         self.lock = threading.Lock()
@@ -2072,6 +2073,13 @@ class Bot:
                         text, info = self.close_text(ns, CLOSE_MIN[kind])
                         self.preds.append(info)
                         tg_send(text)
+            try:       # القرب من جدار الجاما ورفضه
+                if ns.day == now.date():
+                    for msg in gex.wall_alerts(self.walls, ns):
+                        tg_send(msg)
+            except Exception as e:
+                log.exception("جدران الجاما")
+                self.alert_error("جدران الجاما", e)
             try:       # قروب الصفقات
                 trades_group.sync(self.trades, ns, tg_send)
             except Exception as e:
