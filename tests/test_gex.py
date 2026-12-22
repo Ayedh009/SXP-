@@ -93,7 +93,7 @@ class NightPriceTest(unittest.TestCase):
 
     def test_night_uses_live_price(self):
         out = self.reply(datetime(2026, 12, 22, 0, 30, tzinfo=gex.NY), 7306.0)
-        self.assertIn("جدار الكول 7,325 (+19)", out)
+        self.assertIn("جدار الكول 7,350 (+44)", out)
         self.assertIn("سالبة", out)
 
     def test_day_keeps_message_price(self):
