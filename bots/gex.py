@@ -276,7 +276,17 @@ def load_user(max_age=USER_MAX_AGE):
         return None
 
 
-def handle_user(text, now=None):
+def price_line(price, live=None, lv=None):
+    """سطر سعر SPX الحالي في رد رسالتك. live = السعر اللحظي من البوت، وإلا مصدر المستويات، وإلا سعر رسالتك."""
+    now_price = live or (lv["price"] if lv else None)
+    if not now_price or abs(now_price - price) > 150:      # ما فيه مصدر حي، أو فرق كبير = مصدر غلط
+        return f"💵 سعر SPX الحالي: {price:,.2f} (من رسالتك)"
+    moved = now_price - price
+    extra = f" | {moved:+.1f} عن سعر رسالتك {price:,.2f}" if abs(moved) >= 0.5 else ""
+    return f"💵 سعر SPX الحالي: {now_price:,.2f}{extra}"
+
+
+def handle_user(text, now=None, live=None):
     """يستقبل رسالتك، يحفظها، ويرجع رد التحليل (أو None لو الرسالة ما انقرأت)."""
     now = now or datetime.now(NY)
     c = parse_user(text, now)
@@ -292,13 +302,14 @@ def handle_user(text, now=None):
     except Exception as e:
         print("gex levels:", type(e).__name__, e)
         lv = None
+    head = price_line(c["price"], live, lv)
     if lv and abs(lv["price"] - c["price"]) > 40:      # مصدرنا بعيد عن سعرك: نكتفي بسعرك
         lv = None
     lines = analysis(c, lv, prev)
     c["read"] = [x for x in lines[1:] if x is not None]
     _save_user(c)
     publish_async(c, "user")
-    return "📥 وصلت رسالة الجاما، هذي قراءتها:" + "\n" + "\n".join(lines[1:])
+    return "📥 وصلت رسالة الجاما، هذي قراءتها:\n" + head + "\n" + "\n".join(lines[1:])
 
 
 # ───────────────────────── نشر الجاما للوحة الويب ─────────────────────────

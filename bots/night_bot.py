@@ -267,7 +267,12 @@ def handle(state, message):
             s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
         return
     if gex.is_user_message(text):
-        s.tg_send(gex.handle_user(text) or "⏸️ ما قدرت أقرأ رسالة الجاما، تأكد إنها كاملة (الكول والبوت والسعر).", chat)
+        ns = None
+        try:
+            ns = snapshot()          # السعر اللحظي (Hyperliquid محوّل إلى SPX)
+        except Exception as e:
+            print("gex live price:", type(e).__name__)
+        s.tg_send(gex.handle_user(text, live=ns.price if ns else None) or "⏸️ ما قدرت أقرأ رسالة الجاما، تأكد إنها كاملة (الكول والبوت والسعر).", chat)
         return
     if gex.is_command(text):
         try:
