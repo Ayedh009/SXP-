@@ -88,36 +88,18 @@
   }
   function hz() {
     var el = $("hzBody"), st = $("hzSt"); if (!el) return;
-    var n = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })), m = n.getHours() * 60 + n.getMinutes(), wd = n.getDay();
-    var open = wd >= 1 && wd <= 5 && m >= 900 && m < 960, left = 960 - m;
-    st.textContent = open ? "🟢 النافذة مفتوحة • باقي " + left + " د" : "⚪ تفتح 3:00 م نيويورك حتى 4:00";
-    st.className = "gmage" + (open ? "" : " old");
-    var h = D && D.ladder && D.ladder.hz, sc = D && D.scen, call = 0, put = 0;
-    if (sc && sc.votes) sc.votes.forEach(function (v) { if (v.v > 0) call++; else if (v.v < 0) put++; });
-    var side = call > put ? "call" : put > call ? "put" : null;
-    if (!h) { el.className = "hint"; el.textContent = "بيانات العقود غير متوفرة بعد (تظهر بعد تحديث الـ Worker)."; return; }
-    el.className = "";
-    var px = price(), out = "<div class='cond'>عقود 0DTE رخيصة خارج المال (≤ 3$): إما تربح كثيراً أو تخسر الكل. الاتجاه المرجّح: <b class='" + (side === "put" ? "pr" : "cg") + "'>" + (side === "put" ? "PUT" : side === "call" ? "CALL" : "محايد") + "</b></div>";
-    ["call", "put"].forEach(function (sd) {
-      var rows = h[sd] || []; if (!rows.length) return;
-      out += "<div class='hzs " + (sd === "put" ? "pr" : "cg") + "'>" + (sd === "call" ? "CALL" : "PUT") + (sd === side ? " ⭐" : "") + "</div>" + rows.map(function (c) {
-        var hit = px != null && (sd === "call" ? px >= c.be : px <= c.be);
-        return "<div class='hzr" + (hit ? " hit" : "") + "'><b>" + c.k + "</b><span>سعر " + c.px.toFixed(2) + "</span><span>تعادل " + f1(c.be) + "</span><span>يبعد " + f1(c.dist) + " نقطة</span></div>";
-      }).join("");
-    });
-    out += "<small class='hint'>مخاطرة عالية: ممكن تخسر 100% من قيمة العقد. السعر من CBOE متأخر ~15 دقيقة، فتأكد منه في منصتك قبل الدخول. ليست توصية.</small>";
-    el.innerHTML = out;
+    var h = D && D.hero;
+    if (!h || !h.text) { el.textContent = "لا توجد رسالة هيرو بعد."; st.textContent = ""; return; }
+    el.textContent = h.text;
+    var m = Math.max(0, Math.round((Date.now() / 1000 - h.t) / 60));
+    st.textContent = "قبل " + (m < 90 ? m + " د" : Math.round(m / 60) + " س") + (m > 25 ? " ⚠️" : "");
   }
-  function all() { hz(); chips(); badge(); liqBar(); planCard(); ladder(); }
+  function all() { hz(); chips(); badge(); planCard(); }
   function load() {
     fetch("data/levels.json?_=" + Math.floor(Date.now() / 60000)).then(function (r) { return r.json(); })
       .then(function (j) { D = j; all(); }).catch(function () { });
   }
   document.addEventListener("DOMContentLoaded", function () {
-    $("ltabs").addEventListener("click", function (e) {
-      var t = e.target.dataset && e.target.dataset.t; if (!t) return; tab = t;
-      [].forEach.call($("ltabs").children, function (b) { b.classList.toggle("on", b.dataset.t === t); }); ladder();
-    });
   });
   function hero() {
     var g = function (i) { return $(i); };
@@ -128,5 +110,5 @@
   }
   document.addEventListener("DOMContentLoaded", function () { $("hPop").onclick = function () { $("popBtn").click(); }; });
   setInterval(hero, 800);
-  load(); setInterval(load, 30000); setInterval(function () { if (D) { planCard(); ladder(); hz(); } }, 5000);
+  load(); setInterval(load, 30000); setInterval(function () { if (D) { planCard(); hz(); } }, 5000);
 })();

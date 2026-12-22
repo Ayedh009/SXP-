@@ -228,6 +228,24 @@ def build_levels(api, bars5, daily, hourly, now, alerts, extra=(), comb5=None):
                 waves=packs, alerts=alerts, note="المستويات بأسعار SPX المرجعية؛ ES يُحوَّل بطرح الأساس.")
 
 
+HERO_CTX = {}
+USE_CHAIN = False          # سلسلة الأوبشن (CBOE) محجوبة من GitHub وCloudflare؛ تتفعل لما نضيف مصدراً
+
+
+def hero_view(api, now):
+    """نفس نص أمر «هيرو» في تلجرام بالضبط (bots/hero.py)."""
+    try:
+        import hero
+        ns = HERO_CTX.get("ns")
+        if ns is None:
+            return None
+        vix = [c.c for c in api._fetch("%5EVIX", "1d", "1mo") if c.t.date() < now.date()]
+        return dict(text=hero.answer(hero.history(api), ns, vix[-1] if vix else None, now), t=int(now.timestamp()))
+    except Exception as e:
+        print("hero skipped:", type(e).__name__, e)
+        return None
+
+
 def bot_view(comb5, comb1h, daily, now):
     """دعوم ومقاومات البوت الرئيسية + منطقتا Call/Put (نفس حساب أمر «زون» في تلجرام)."""
     import spx_bot as s
@@ -269,6 +287,7 @@ def bot_view(comb5, comb1h, daily, now):
         if r.line is not None:
             sr.append(dict(id="TL", label="خط الاتجاه", price=R2(r.line)))
     scen = None
+    HERO_CTX["ns"] = ns
     try:
         scen = build_scen(ns, day, today, done, zs, comb1h, closed, last, sr)
     except Exception as e:                       # القائمة العلوية اختيارية، ما نوقف التصدير بسببها
@@ -367,6 +386,8 @@ def ladder_view(comb, price, now):
     """سلم السيولة + ADX/RSI + اتجاه الأطر. أي فشل يرجع None بدل ما يوقف التصدير."""
     res = {}
     try:
+        if not USE_CHAIN:
+            raise RuntimeError("سلسلة الأوبشن معطلة")
         import ladder
         import gex
         try:
@@ -376,7 +397,8 @@ def ladder_view(comb, price, now):
         res = ladder.build(rows, price, now, gex) or {}
         res["stamp"] = str(stamp)
     except Exception as e:
-        print("ladder skipped:", type(e).__name__, e)
+        if USE_CHAIN:
+            print("ladder skipped:", type(e).__name__, e)
     try:
         import ladder
         b = comb.get("5m") or []
@@ -416,6 +438,7 @@ def export(api, out=OUT, now=None):
     levels = build_levels(api, bars5, done_daily, comb["1h"], now, read_alerts(),
                           extra=[("4 ساعات", agg_4h(comb["1h"])), ("15 دقيقة", comb["15m"])], comb5=comb["5m"])
     levels["ladder"] = ladder_view(comb, levels["price"], now)
+    levels["hero"] = hero_view(api, now)
     with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
         json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
     last = comb["5m"][-1] if comb["5m"] else None

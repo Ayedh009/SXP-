@@ -165,3 +165,4 @@ body.chartonly .hero{display:none}
 #hzCard{border-radius:22px;border-color:#7c2d12}#hzCard h2{color:#fb923c}
 .hzs{font-weight:800;margin:10px 0 4px}.hzr{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:8px 10px;margin-bottom:6px;border:1px solid var(--line);border-radius:12px;background:#0b1220;font-size:13px}
 .hzr b{font-size:16px}.hzr.hit{border-color:#10b981;background:#0f2a26}
+.heropre{white-space:pre-wrap;word-break:break-word;margin:0;font:inherit;font-size:14px;line-height:1.9;color:#e2e8f0}
