@@ -74,15 +74,28 @@ class WallAlertTest(unittest.TestCase):
     def test_sweep_trade_full_path(self):
         state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
         self.assertIn("دخول بوت", gex.wall_alerts(state, ns, self.C)[0])
-        self.assertEqual(state["trade"]["tp2"], 7300)
+        self.assertEqual(state["trade"]["targets"][-1], [7300, "الجدار المقابل"])
         out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7346, 7341, 7342)), self.C)
         self.assertTrue(any("تأكيد" in m for m in out))
         out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7342, 7343, 7319, 7321)), self.C)
-        self.assertTrue(any("TP1" in m for m in out))
+        self.assertTrue(any("وصل TP1" in m for m in out))
         out = gex.wall_alerts(state, self.later(ns, self.bar(15, 7321, 7322, 7299, 7303)), self.C)
-        self.assertTrue(any("TP2" in m for m in out))
+        self.assertTrue(any("آخر هدف TP2" in m for m in out))
         self.assertNotIn("trade", state)
         self.assertIn("1 صفقة", gex.sweep.stats_text())
+
+    def test_targets_are_liquidity_in_the_way(self):
+        def at(day, hour, low):
+            from types import SimpleNamespace as N
+            return N(t=datetime(2026, 12, day, hour, 0, tzinfo=gex.NY), o=low + 2, h=low + 4, l=low, c=low + 2)
+
+        bars = [at(18, 11, 7322), at(20, 20, 7333), at(21, 9, 7334), at(21, 10, 7345)]
+        c = {"top_c": [(7350, 9.0)], "top_p": [(7300, -9.0), (7310, -5.0)], "zg": 7320}
+        got = gex.sweep.targets(bars, "PUT", 7345, 7351, c)
+        self.assertEqual([p for p, _ in got], [7333, 7322, 7310, 7300])
+        self.assertIn("قاع الليل", got[0][1])
+        self.assertIn("قاع أمس", got[1][1])
+        self.assertEqual(got[-1][1], "الجدار المقابل")
 
     def test_stop_needs_close_beyond_wick(self):
         state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)

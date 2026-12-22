@@ -3,12 +3,13 @@
   الدخول : شمعة 5د تتجاوز الجدار بذيلها وتقفل راجعة داخله بذيل رفض واضح (نصف الحجم).
   التأكيد: كسر هيكل معاكس (MSS) خلال ساعة = رفع الحجم أو نقل الوقف للتعادل.
   الوقف  : إغلاق شمعة خلف ذيل الكنس.
-  TP1    : أقرب سيولة داخلية معاكسة (قاع/قمة صغيرة) = جني نصف + تعادل.
-  TP2    : الجدار المقابل.
-كل صفقة تنحفظ في stats/gamma_sweep.csv بالنقاط على SPX (مو سعر العقد)، نصف على TP1 ونصف على الخروج.
+  الأهداف: مستويات السيولة اللي بطريق الصفقة (قاع/قمة صغيرة، أمس، الليل، اليوم، تجمعات الجاما) وآخرها الجدار المقابل.
+           عند أول هدف: جني نصف + تعادل، وعند آخر هدف: إقفال.
+كل صفقة تنحفظ في stats/gamma_sweep.csv بالنقاط على SPX (مو سعر العقد)، نصف على أول هدف ونصف على الخروج.
 """
 import csv
 import os
+from datetime import time as dtime
 
 LOG = "stats/gamma_sweep.csv"
 FIELDS = ["time", "event", "side", "wall", "price", "stop", "tp1", "tp2", "confirmed", "points"]
@@ -18,6 +19,9 @@ MIN_WICK = 1.0
 CONFIRM_BARS = 12         # مهلة التأكيد: ساعة
 MAX_BARS = 36             # أقصى متابعة: 3 ساعات
 COOLDOWN = 30 * 60
+MIN_TARGET = 3.0          # أقرب هدف لازم يبعد 3 نقاط على الأقل عن الدخول
+MERGE = 3.0               # مستويين بينهم 3 نقاط أو أقل = هدف واحد
+MAX_TARGETS = 4
 STATS_WORDS = {"نتائج القاما", "نتائج قاما", "نتائج الجاما", "استراتيجية القاما"}
 
 
@@ -71,6 +75,58 @@ def internal_liquidity(bars, side, price):
     return max(found) if side == "PUT" else min(found)
 
 
+def _rth(t):
+    return t.weekday() < 5 and dtime(9, 30) <= t.time() < dtime(16, 0)
+
+
+def session_levels(closed, side):
+    """قيعان (للبوت) أو قمم (للكول): أمس، والليل، واليوم. من الشموع اللي قبل شمعة الكنس."""
+    bars, now = closed[:-1], closed[-1].t
+    pick, attr, word = (min, "l", "قاع") if side == "PUT" else (max, "h", "قمة")
+    days = sorted({b.t.date() for b in bars if _rth(b.t)})
+    if _rth(now):
+        days = [d for d in days if d < now.date()]
+    if not days:
+        return []
+    last = days[-1]
+    groups = [("أمس", [b for b in bars if _rth(b.t) and b.t.date() == last]),
+              ("الليل", [b for b in bars if not _rth(b.t) and (b.t.date() > last or
+                         (b.t.date() == last and b.t.time() >= dtime(16, 0)))])]
+    if _rth(now):
+        groups.append(("اليوم", [b for b in bars if _rth(b.t) and b.t.date() == now.date()]))
+    return [(pick(getattr(b, attr) for b in g), f"{word} {name}") for name, g in groups if g]
+
+
+def targets(closed, side, price, stop, c):
+    """أهداف الصفقة بالترتيب: [[سعر، اسم]]. مستويات السيولة بالطريق، وآخرها الجدار المقابل لو موجود."""
+    d = -1 if side == "PUT" else 1
+    found = session_levels(closed, side)
+    inner = internal_liquidity(closed, side, price)
+    if inner is not None:
+        found.append((inner, "قاع صغير" if side == "PUT" else "قمة صغيرة"))
+    found += [(k, "تجمع جاما") for k, _ in c["top_c"] + c["top_p"]]
+    opposite = c["top_p"] if side == "PUT" else c["top_c"]
+    ahead = [k for k, _ in opposite if (k - price) * d >= MIN_TARGET]       # مرتبة من الأقوى
+    wall = ahead[0] if ahead else None
+    if c.get("zg"):
+        found.append((c["zg"], "صفر الجاما"))
+    out = []
+    for level, name in sorted(found, key=lambda x: (x[0] - price) * d):
+        if (level - price) * d < MIN_TARGET or (wall is not None and (level - wall) * d >= -MERGE):
+            continue
+        if out and abs(level - out[-1][0]) <= MERGE:
+            if name not in out[-1][1]:
+                out[-1][1] += " + " + name
+            continue
+        out.append([round(level, 2), name])
+    out = out[:MAX_TARGETS - 1 if wall is not None else MAX_TARGETS]
+    if wall is not None:
+        out.append([wall, "الجدار المقابل"])
+    if not out:
+        out = [[round(price + d * max(MIN_TARGET, abs(stop - price)), 2), "مثل مسافة الوقف"]]
+    return out
+
+
 def new_trade(side, wall, bar, closed, price, c):
     d = -1 if side == "PUT" else 1
     stop = bar.h if side == "PUT" else bar.l
@@ -81,17 +137,10 @@ def new_trade(side, wall, bar, closed, price, c):
     else:
         mss = max([x.h for x in before] or [bar.h])
         mss = max(mss, bar.c) if mss > bar.c else bar.h
-    tp1 = internal_liquidity(closed, side, price)
-    zg = c.get("zg")
-    if tp1 is None and zg and (zg - price) * d >= 3:
-        tp1 = zg
-    if tp1 is None:
-        tp1 = price + d * max(3.0, abs(stop - price))
-    opposite = c["top_p"] if side == "PUT" else c["top_c"]
-    far = [k for k, _ in opposite if (k - tp1) * d > 1]          # مرتبة من الأقوى
-    return {"side": side, "wall": wall, "entry": price, "stop": stop, "mss": mss, "tp1": round(tp1, 2),
-            "tp2": far[0] if far else None, "confirmed": False, "hit1": False, "bars": 0,
-            "last": bar.t.timestamp()}
+    goals = targets(closed, side, price, stop, c)
+    return {"side": side, "wall": wall, "entry": price, "stop": stop, "mss": mss, "targets": goals,
+            "tp1": goals[0][0], "tp2": goals[-1][0] if len(goals) > 1 else None, "next": 0,
+            "confirmed": False, "hit1": False, "bars": 0, "last": bar.t.timestamp()}
 
 
 def entry_text(tr, c):
@@ -103,7 +152,7 @@ def entry_text(tr, c):
              f"💵 الدخول {tr['entry']:,.1f}",
              f"🛑 الوقف: إغلاق 5د {'فوق' if put else 'تحت'} {tr['stop']:,.1f}",
              f"✅ التأكيد: إغلاق 5د {'تحت' if put else 'فوق'} {tr['mss']:,.1f}",
-             f"🎯 TP1 {tr['tp1']:,.1f}" + (f" | TP2 {tr['tp2']:,.0f}" if tr["tp2"] else ""),
+             *[f"🎯 TP{i} {p:,.1f} — {n}" for i, (p, n) in enumerate(tr["targets"], 1)],
              "⚡ " + ("جاما موجبة 🟢" if c["pos"] else "جاما سالبة 🔴 (الاختراق وارد أكثر، خفف)"),
              "⚠️ تحت التجربة"]
     return "\n".join(lines)
@@ -130,16 +179,18 @@ def follow(tr, bar):
               "⚪ خروج على التعادل" if tr["hit1"] else "🛑 ضرب الوقف — اخرج")
         return msgs, rows, True
     best = bar.l if d < 0 else bar.h
-    if not tr["hit1"] and (best - tr["tp1"]) * d >= 0:
-        tr["hit1"] = True
-        if not tr["tp2"]:
-            close("tp1", tr["tp1"], "🎯 وصل الهدف — اقفل الصفقة")
+    goals = tr.get("targets") or [[p, ""] for p in (tr["tp1"], tr["tp2"]) if p]
+    while tr.get("next", 0) < len(goals) and (best - goals[tr.get("next", 0)][0]) * d >= 0:
+        n = tr.get("next", 0)
+        level, name = goals[n]
+        tr["next"], tr["hit1"] = n + 1, True
+        if n + 1 == len(goals):
+            close(f"tp{n + 1}", level, f"🏁 وصل آخر هدف TP{n + 1} ({name}) — اقفل الصفقة")
             return msgs, rows, True
-        msgs.append(f"🎯 TP1 {tr['tp1']:,.1f} ({label})\nاجن نصف الصفقة وانقل الوقف للتعادل {tr['entry']:,.1f}\n"
-                    f"الباقي لـ TP2 {tr['tp2']:,.0f}")
-    if tr["hit1"] and tr["tp2"] and (best - tr["tp2"]) * d >= 0:
-        close("tp2", tr["tp2"], "🏁 وصل TP2 — اقفل الصفقة")
-        return msgs, rows, True
+        following = f"الهدف التالي TP{n + 2}: {goals[n + 1][0]:,.1f} — {goals[n + 1][1]}"
+        do = (f"اجن نصف الصفقة وانقل الوقف للتعادل {tr['entry']:,.1f}" if n == 0
+              else f"تقدر تنقل الوقف للهدف السابق {goals[n - 1][0]:,.1f}")
+        msgs.append(f"🎯 وصل TP{n + 1} {level:,.1f} — {name} ({label})\n{do}\n{following}")
     if not tr["confirmed"] and (bar.c - tr["mss"]) * d > 0:
         tr["confirmed"] = True
         msgs.append(f"✅ تأكيد كسر الهيكل ({label}) عند {bar.c:,.1f}\nتقدر ترفع الحجم أو تنقل الوقف للتعادل")
