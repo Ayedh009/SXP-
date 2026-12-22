@@ -683,6 +683,47 @@ def _wall(c, side, ref):
     return ks[0] if ks else None
 
 
+CHANGE_HOLD = 3 * 60        # التغير لازم يثبت 3 دقايق (القراءة تتذبذب بين سترايكين)
+CHANGE_COOLDOWN = 10 * 60   # ما يتكرر إشعار نفس المستوى قبل 10 دقايق
+ZG_STEP = 5.0               # صفر الجاما يتحرك كل قراءة، ننبه لو تحرك 5 نقاط أو أكثر
+LEVEL_NAMES = (("call_wall", "جدار الكول", 0), ("put_wall", "جدار البوت", 0),
+               ("magnet", "المغناطيس", 0), ("zg", "صفر الجاما", 1))
+
+
+def level_changes(state, c, now):
+    """إشعار تغير الجدارين أو المغناطيس أو صفر الجاما. من قراءة القناة أو رسالتك فقط (CBOE متأخرة وتختلف)."""
+    if not c or not c.get("user"):
+        return []
+    base = state.setdefault("levels", {})
+    pend = state.setdefault("pending", {})
+    sent = state.setdefault("changed", {})
+    lines = []
+    for key, name, digits in LEVEL_NAMES:
+        value = c.get(key)
+        if not value:
+            continue
+        step = ZG_STEP if key == "zg" else 0.5
+        if key not in base:                              # أول قراءة: نحفظها بدون إشعار
+            base[key] = value
+            continue
+        if abs(value - base[key]) < step:
+            pend.pop(key, None)
+            continue
+        held = pend.get(key)
+        if not held or abs(value - held[0]) >= step:
+            pend[key] = [value, now]
+            continue
+        if now - held[1] < CHANGE_HOLD or (key in sent and now - sent[key] < CHANGE_COOLDOWN):
+            continue
+        arrow = "⬆️" if value > base[key] else "⬇️"
+        lines.append(f"{arrow} {name}: {base[key]:,.{digits}f} صار {value:,.{digits}f}")
+        base[key], sent[key] = value, now
+        del pend[key]
+    if not lines:
+        return []
+    return ["🔔 تغير في مستويات الجاما\n" + "\n".join(lines) + f"\n💵 السعر {c['price']:,.1f}"]
+
+
 def wall_alerts(state, ns, c=None):
     """تنبيه القرب من الجدار، ومعه استراتيجية القاما (كنس الجدار ثم المتابعة) من sweep.py."""
     c = c or get()
@@ -691,6 +732,7 @@ def wall_alerts(state, ns, c=None):
     out = sweep.step(state, ns, c)                    # المتابعة تشتغل حتى لو بيانات الجاما غير متاحة
     if not c:
         return out
+    out += level_changes(state, c, ns.now.timestamp())
     price = ns.price
     near = state.setdefault("near", {})
     regime = "جاما موجبة 🟢" if c["pos"] else "جاما سالبة 🔴 (الاختراق وارد أكثر، خفف)"

@@ -175,6 +175,21 @@ class NightPriceTest(unittest.TestCase):
 
 
 
+class LevelChangeTest(unittest.TestCase):
+    def test_change_must_hold_and_cboe_ignored(self):
+        c = {"user": True, "price": 7340.0, "call_wall": 7350, "put_wall": 7300, "magnet": 7350, "zg": 7320.0}
+        st = {}
+        self.assertEqual(gex.level_changes(st, c, 0), [])
+        moved = {**c, "call_wall": 7375, "zg": 7322.0}
+        self.assertEqual(gex.level_changes(st, moved, 10), [])
+        self.assertEqual(gex.level_changes(st, c, 100), [])              # رجع قبل ما يثبت
+        self.assertEqual(gex.level_changes(st, moved, 200), [])
+        out = gex.level_changes(st, moved, 400)
+        self.assertIn("7,350 صار 7,375", out[0])
+        self.assertNotIn("صفر", out[0])                                  # تحرك نقطتين فقط
+        self.assertEqual(gex.level_changes(st, {**moved, "user": False, "put_wall": 7200}, 2000), [])
+
+
 class GammaFeedTest(unittest.TestCase):
     def page(self, when):
         msg = NightPriceTest.MSG.replace("SPX Gamma", "📊 SPX Gamma").replace(" - ", "<br/>- ")
