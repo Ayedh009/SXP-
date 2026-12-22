@@ -17,7 +17,7 @@
   function age() {
     var a = $("gmAge"); if (!G || G.empty) { a.textContent = ""; return; }
     var m = Math.max(0, Math.round((Date.now() / 1000 - G.updated) / 60));
-    a.textContent = (G.source === "user" ? "من رسالتك" : "CBOE") + " • قبل " + (m < 90 ? m + " د" : Math.round(m / 60) + " س") +
+    a.textContent = (G.source === "user" ? "من رسالتك" : G.source === "channel" ? "من القناة" : "CBOE") + " • قبل " + (m < 90 ? m + " د" : Math.round(m / 60) + " س") +
       (m > 60 ? " ⚠️ قديمة" : m > 20 ? " 🟡" : " ✅");
     a.className = "gmage" + (m > 60 ? " dead" : m > 20 ? " old" : "");
   }

@@ -256,8 +256,9 @@ def _save_user(c):
     d["exp"] = str(c["exp"])
     d["saved"] = time.time()
     try:
-        with open(USER_FILE, "w", encoding="utf-8") as fh:
+        with open(USER_FILE + ".tmp", "w", encoding="utf-8") as fh:     # كتابة كاملة ثم تبديل
             json.dump(d, fh, ensure_ascii=False)
+        os.replace(USER_FILE + ".tmp", USER_FILE)
     except OSError:
         pass
 
@@ -647,6 +648,11 @@ def report(now=None, prev=None, tag=True):
     """يرجع (النص الكامل، c). يرمي خطأ لو فشل الجلب — البوت المستقل ينبّه عليه.
     tag=False لردود الأوامر داخل بوت النهار والليل (هم يضيفون اسم النظام)."""
     now = now or datetime.now(NY)
+    mine = None if tag else load_user()          # أمر "جاما": آخر قراءة من القناة أو من رسالتك
+    if mine:
+        lines = analysis(mine, None, prev)
+        mine["read"] = [x for x in lines[1:] if x is not None]
+        return main_block(mine) + "\n" + "\n".join(mine["read"]), mine
     spot, stamp, rows = fetch_chain()
     try:
         lv = market_levels(now)

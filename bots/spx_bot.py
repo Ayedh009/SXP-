@@ -49,6 +49,7 @@ import liquidity
 import madaa
 import waves
 import zones
+import gamma_feed
 import gex
 import sweep
 import hero
@@ -2015,6 +2016,7 @@ class Bot:
             ns = self.snapshot()
             if ns is None:       # عطلة أو لا بيانات
                 return
+            gamma_feed.LIVE = ns.price
             try:
                 self.check_alerts(ns)
                 self.check_candle_close(ns)
@@ -2340,6 +2342,7 @@ def main():
     bot = Bot()
     threading.Thread(target=bot.commands, daemon=True).start()
     tg_send("✅ البوت يعمل الآن. أرسل /report للحصول على تقرير فوري.")
+    gamma_feed.start()                  # الجاما من القناة العامة
     bot.run(until)
 
 

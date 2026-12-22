@@ -23,6 +23,7 @@ import digital
 import night_trades
 import flow
 import follow
+import gamma_feed
 import gex
 import sweep
 import liquidity
@@ -379,6 +380,7 @@ def main():
         print("stats error:", type(e).__name__)
     if test:
         s.tg_send("✅ بوت الليل يعمل الآن. أرسل: تحليل")
+    gamma_feed.start()                          # الجاما من القناة العامة
     while datetime.now(s.NY) < until and (test or in_window(datetime.now(s.NY))):
         try:
             r = requests.get(f"https://api.telegram.org/bot{s.TG_TOKEN}/getUpdates",
@@ -390,6 +392,7 @@ def main():
                 checked = time.time()
                 ns = snapshot()
                 if ns:
+                    gamma_feed.LIVE = ns.price
                     follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
                     try:                # القرب من جدار الجاما ورفضه
                         for msg in gex.wall_alerts(state.setdefault("walls", {}), ns):

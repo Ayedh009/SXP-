@@ -174,5 +174,20 @@ class NightPriceTest(unittest.TestCase):
         self.assertIn("جدار الكول 7,350 (+1)", out)
 
 
+
+class GammaFeedTest(unittest.TestCase):
+    def page(self, when):
+        msg = NightPriceTest.MSG.replace("SPX Gamma", "📊 SPX Gamma").replace(" - ", "<br/>- ")
+        return ('<div data-post="x/10"><div class="tgme_widget_message_text js-message_text" dir="auto">' + msg +
+                '</div><time datetime="' + when + '" class="time">t</time></div>'
+                '<div data-post="x/11"><div class="tgme_widget_message_text">hello</div><time datetime="' + when + '">t</time></div>')
+
+    def test_reads_latest_fresh_message(self):
+        import gamma_feed
+        now = datetime.fromisoformat("2026-12-22T12:50:00+00:00").astimezone(gex.NY)
+        mid, c = gamma_feed.read(self.page("2026-12-22T12:48:00+00:00"), now, 7340.0)
+        self.assertEqual((mid, c["price"], c["call_wall"], c["put_wall"]), (10, 7340.0, 7350, 7300))
+        self.assertIsNone(gamma_feed.read(self.page("2026-12-22T12:00:00+00:00"), now))
+
 if __name__ == "__main__":
     unittest.main()
