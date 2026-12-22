@@ -12,6 +12,7 @@ on:
     paths:
       - docs/**
       - state/gamma.json
+      - state/gamma_trade.json
       - tools/gamma_to_dashboard.py
       - tools/export_dashboard.py
       - bots/waves.py

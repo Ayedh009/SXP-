@@ -97,6 +97,29 @@ class WallAlertTest(unittest.TestCase):
         self.assertIn("قاع أمس", got[1][1])
         self.assertEqual(got[-1][1], "الجدار المقابل")
 
+    def test_negative_gamma_waits_then_runs(self):
+        c = {**self.C, "pos": False}
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        self.assertIn("لا تدخل الحين", gex.wall_alerts(state, ns, c)[0])
+        self.assertTrue(state["trade"]["waiting"])
+        out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7346, 7341, 7342)), c)
+        self.assertTrue(any("ادخل بوت" in m for m in out))
+        out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7342, 7343, 7299, 7303)), c)
+        self.assertTrue(any("لا تقفل الباقي" in m for m in out))
+        self.assertTrue(all(t["hit"] for t in gex.sweep.snapshot(state["trade"])["targets"]))
+        out = gex.wall_alerts(state, self.later(ns, self.bar(15, 7303, 7346, 7302, 7345)), c)
+        self.assertTrue(any("الملاحق" in m for m in out))
+        self.assertNotIn("trade", state)
+
+    def test_negative_gamma_cancels_without_confirmation(self):
+        c = {**self.C, "pos": False}
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        gex.wall_alerts(state, ns, c)
+        out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7354, 7345, 7353)), c)
+        self.assertTrue(any("ألغيت" in m for m in out))
+        self.assertNotIn("trade", state)
+        self.assertIn("ما فيه صفقات", gex.sweep.stats_text())
+
     def test_stop_needs_close_beyond_wick(self):
         state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
         gex.wall_alerts(state, ns, self.C)

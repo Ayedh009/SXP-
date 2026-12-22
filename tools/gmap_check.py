@@ -38,6 +38,12 @@ gamma = {"updated": now, "call_wall": 7350, "put_wall": 7300, "zg": 7306, "magne
 with open(os.path.join(site, "data", "gamma.json"), "w") as fh:
     json.dump(gamma, fh)
 
+trade = {"updated": now, "since": now - 300, "status": "open", "side": "PUT", "wall": 7350, "gamma": "+",
+         "entry": 7342, "mss": 7338, "confirmed": False, "stop": 7351, "stopped": False, "result": "", "points": None,
+         "targets": [{"price": 7338.5, "name": "قاع صغير", "hit": False}, {"price": 7300, "name": "الجدار المقابل", "hit": False}]}
+with open(os.path.join(site, "data", "gamma_trade.json"), "w") as fh:
+    json.dump(trade, fh)
+
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)
 handler.func.log_message = lambda *a: None
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -80,6 +86,9 @@ with sync_playwright() as p:
     page.wait_for_timeout(1500)
     if page.evaluate(state)["bars"] < 201 or "لحظي" not in page.inner_text("#gmLive"):
         fail("live update did not reach the gamma chart")
+    card = page.inner_text("#tradeCard")                       # الشمعة الحية (قاع 7338) وصلت الهدف الأول
+    if "PUT" not in card or card.count("✅") != 1 or "الوقف" not in card:
+        fail("trade card wrong: " + card)
     box = page.locator("#gmChart").bounding_box()
     page.locator("#gmChart").scroll_into_view_if_needed()
     page.click("#gmOut")

@@ -5,6 +5,7 @@
 """
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -12,6 +13,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "state", "gamma.json")
 OUT = os.getenv("DASH_OUT", os.path.join(ROOT, "docs", "data"))
 LINES_MAX_AGE = 3600
+
+
+def copy_trade(src=os.path.join(ROOT, "state", "gamma_trade.json"), out=OUT):
+    """صفقة استراتيجية القاما (يكتبها البوت) تنسخ للوحة."""
+    if os.path.exists(src):
+        shutil.copy(src, os.path.join(out, "gamma_trade.json"))
 
 
 def level(id_, price, label):
@@ -45,4 +52,6 @@ def run(src=SRC, out=OUT, now=None):
 
 if __name__ == "__main__":
     g, n = run()
+    copy_trade()
     print("gamma", "none" if g.get("empty") else f"updated={g.get('updated')} source={g.get('source')}", "| chart lines", n)
+

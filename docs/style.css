@@ -180,3 +180,11 @@ body.chartonly .hero{display:none}
 .toolbar .tog{flex-wrap:wrap;max-width:100%}
 
 .calbtn{background:#18233a;color:#cbd5e1;border:1px solid #2b3a57;border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+
+#trSt{font-size:12px;font-weight:400;color:var(--mute);margin-inline-start:6px}
+.trhead{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-size:17px;margin-bottom:8px}
+.trhead.put{color:var(--red)}.trhead.call{color:var(--green)}.trhead small{color:var(--mute);font-weight:400;font-size:12px}
+.trrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--panel2)}
+.trrow span{flex:1}.trrow span small{display:block;color:var(--mute);font-size:11px}.trrow b{direction:ltr}.trrow i{font-style:normal;width:22px;text-align:center}
+.trrow.hit{border-color:var(--green)}.trrow.bad{border-color:var(--red)}
+.trres{margin-top:8px;font-weight:700}
