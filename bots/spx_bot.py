@@ -50,6 +50,7 @@ import madaa
 import waves
 import zones
 import gex
+import sweep
 import hero
 import reports
 
@@ -797,6 +798,7 @@ class Bot:
                 "last_signal": {k: v.isoformat() for k, v in self.last_signal.items()},
                 "trades": [_enc(tr) for tr in self.trades],
                 "locks": ask.LOCKS,
+                "walls": self.walls,
             }
             with open(STATE_FILE, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, ensure_ascii=False)
@@ -813,6 +815,7 @@ class Bot:
             today = datetime.now(NY).date()
             if d.get("day") != str(today):
                 return
+            self.walls = d.get("walls", {})
             self.day, self.count = today, d["count"]
             self.candle_seen = set(d.get("candle_seen", []))
             self.fired = {(datetime.fromisoformat(a).date(), h, m) for a, h, m in d["fired"]}
@@ -2260,7 +2263,9 @@ class Bot:
                         elif not chart.send(ns, TG_TOKEN, chat, text, self.api):
                             tg_send("⏸️ ما قدرت أرسم الحين.", chat)
                         continue
-                    if gex.is_user_message(text):
+                    if sweep.is_stats(text):
+                        tg_send(sweep.stats_text(), chat)
+                    elif gex.is_user_message(text):
                         tg_send(gex.handle_user(text) or "⏸️ ما قدرت أقرأ رسالة الجاما، تأكد إنها كاملة (الكول والبوت والسعر).", chat)
                         continue
                     if gex.is_command(text):

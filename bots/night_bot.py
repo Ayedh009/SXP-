@@ -24,6 +24,7 @@ import night_trades
 import flow
 import follow
 import gex
+import sweep
 import liquidity
 import madaa
 import muhazzem
@@ -305,6 +306,9 @@ def handle(state, message):
     reply = calibrate(state, text)
     if reply:
         s.tg_send(reply, chat)
+        return
+    if sweep.is_stats(text):
+        s.tg_send(sweep.stats_text(), chat)
         return
     if gex.is_user_message(text):
         ns = None

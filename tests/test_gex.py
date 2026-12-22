@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from datetime import datetime
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bots"))
 import gex  # noqa: E402
@@ -55,6 +55,43 @@ class WallAlertTest(unittest.TestCase):
         from types import SimpleNamespace as N
         bar = N(t=datetime(2026, 12, 21, 9, 55, tzinfo=gex.NY), o=o, h=h, l=l, c=c)
         return N(price=price, now=datetime(2026, 12, 21, 10, 1, tzinfo=gex.NY), closed=[bar], stale=False)
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = mock.patch.object(gex.sweep, "LOG", os.path.join(d.name, "s.csv"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def bar(self, minute, o, h, l, c):
+        from types import SimpleNamespace as N
+        return N(t=datetime(2026, 12, 21, 9, 55, tzinfo=gex.NY) + timedelta(minutes=minute), o=o, h=h, l=l, c=c)
+
+    def later(self, ns, bar):
+        ns.closed, ns.price, ns.now = ns.closed + [bar], bar.c, bar.t + timedelta(minutes=6)
+        return ns
+
+    def test_sweep_trade_full_path(self):
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        self.assertIn("دخول بوت", gex.wall_alerts(state, ns, self.C)[0])
+        self.assertEqual(state["trade"]["tp2"], 7300)
+        out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7346, 7341, 7342)), self.C)
+        self.assertTrue(any("تأكيد" in m for m in out))
+        out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7342, 7343, 7319, 7321)), self.C)
+        self.assertTrue(any("TP1" in m for m in out))
+        out = gex.wall_alerts(state, self.later(ns, self.bar(15, 7321, 7322, 7299, 7303)), self.C)
+        self.assertTrue(any("TP2" in m for m in out))
+        self.assertNotIn("trade", state)
+        self.assertIn("1 صفقة", gex.sweep.stats_text())
+
+    def test_stop_needs_close_beyond_wick(self):
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        gex.wall_alerts(state, ns, self.C)
+        gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7353, 7345, 7350)), self.C)     # ذيل فقط
+        self.assertIn("trade", state)
+        out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7350, 7354, 7349, 7353)), self.C)
+        self.assertTrue(any("ضرب الوقف" in m and "-8.0" in m for m in out))
+        self.assertNotIn("trade", state)
 
     def test_near_once(self):
         state, ns = {}, self.ns(7346, 7340, 7345, 7339, 7344)
