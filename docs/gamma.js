@@ -11,7 +11,7 @@
     var mx = Math.max.apply(null, rows.map(function (r) { return Math.abs(r[1]); }).concat([1]));
     return "<div class='" + cls + "'><h3>" + title + "</h3>" + rows.map(function (r) {
       return "<div class='gmrow'><i style='width:" + Math.round(Math.abs(r[1]) / mx * 100) + "%'></i><span>" + fmt(r[0]) +
-        "</span><span>" + (Math.abs(r[1]) / 1e6).toFixed(0) + "M</span></div>";
+        "</span><span>" + (Math.abs(r[1]) >= 999.5e6 ? (Math.abs(r[1]) / 1e9).toFixed(1) + "B" : (Math.abs(r[1]) / 1e6).toFixed(0) + "M") + "</span></div>";
     }).join("") + "</div>";
   }
   function age() {

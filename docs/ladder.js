@@ -7,7 +7,7 @@
   function f1(n) { return n == null ? "—" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 1 }); }
   function money(v) {
     var a = Math.abs(v), s = v < 0 ? "−" : "+";
-    if (a >= 1e9) return s + (a / 1e9).toFixed(2) + "B";
+    if (a >= 999.5e6) return s + (a / 1e9).toFixed(1) + "B";
     if (a >= 1e6) return s + Math.round(a / 1e6) + "M";
     if (a >= 1e3) return s + Math.round(a / 1e3) + "K";
     return s + Math.round(a);

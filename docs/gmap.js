@@ -9,7 +9,7 @@
   var S = { tf: "5m", bars: [], G: null, stamp: null, levels: [], lines: [], show: true, walls: true, all: false, chart: null, liveAt: 0, req: 0, moved: false };
   try { var t0 = localStorage.getItem("gmtf"); if (VIEW[t0]) S.tf = t0; } catch (e) { /* تجاهل */ }
   var fmt = function (n) { return Math.round(n).toLocaleString("en-US"); };
-  var mn = function (v) { return (Math.abs(v) / 1e6).toFixed(0) + "M"; };
+  var mn = function (v) { return (Math.abs(v) >= 999.5e6 ? (Math.abs(v) / 1e9).toFixed(1) + "B" : (Math.abs(v) / 1e6).toFixed(0) + "M"); };
 
   function build() {
     var LW = window.LightweightCharts;
