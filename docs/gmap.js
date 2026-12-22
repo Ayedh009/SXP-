@@ -1,11 +1,11 @@
-/* خريطة الجاما الحية: شارت تفاعلي (شموع 5 دقائق لحظية + جدار الكول والبوت المتدرج + صفر الجاما)
-   وفوقه طبقة C1-C5 و P1-P5 والمغناطيس وصندوق الأرقام، تتحرك مع التكبير والسحب. */
+/* خريطة الجاما الحية: شارت تفاعلي. الخطوط يرسمها الشارت نفسه على السعر بالضبط،
+   والأرقام عناصر نصية (واضحة وخفيفة) تتحرك معها. البث اللحظي نفس بث الشارت الرئيسي (حدث live5). */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var G = null, BARS = [], chart, candle, sCall, sPut, sCallOld, sPutOld, zeroLine, rows = [], sig = "", showBars = true, fitted = false, lastPx = null;
-  var CALL = ["#f0563b", "#e8662f", "#dc7724", "#c9821a", "#b98a14"], PUT = ["#10d0c0", "#14bcae", "#17aa9e", "#1b998f", "#1f8a82"];
-  var FONT = 'system-ui,-apple-system,"Noto Sans Arabic",Tahoma,sans-serif';
+  var G = null, BARS = [], chart, candle, sCall, sPut, sCallOld, sPutOld, lines = [], tags = [], names = [], magnet, sig = "",
+    showBars = true, showAll = false, fitted = false, liveAt = 0;
+  var CALL = ["#ff6a4d", "#f57a3d", "#ea8a2e", "#d99524", "#c9a01e"], PUT = ["#16e0cf", "#1ccdbd", "#22bbad", "#29ab9f", "#309c92"];
   var fmt = function (n) { return Math.round(n).toLocaleString("en-US"); };
   var hm = function (t) { return window.Lib.hm(t); };
 
@@ -14,34 +14,35 @@
     if (chart || !LW || !$("gmChart")) return !!chart;
     chart = LW.createChart($("gmChart"), {
       autoSize: true,
-      layout: { background: { type: "solid", color: "#0b0f17" }, textColor: "#8b93a3", fontSize: 11 },
+      layout: { background: { type: "solid", color: "#0b0f17" }, textColor: "#cbd5e1", fontSize: 12 },
       grid: { vertLines: { color: "#131926" }, horzLines: { color: "#161c28" } },
       crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: "#1f2a3d", scaleMargins: { top: 0.24, bottom: 0.08 } },
+      rightPriceScale: { borderColor: "#1f2a3d", scaleMargins: { top: 0.22, bottom: 0.08 } },
       timeScale: { borderColor: "#1f2a3d", timeVisible: true, secondsVisible: false, rightOffset: 22, barSpacing: 5.5,
         tickMarkFormatter: function (t, type) { var x = window.Lib.ny(t); return type < 3 ? x.mo + "/" + x.d : hm(t); } },
       localization: { timeFormatter: function (t) { return hm(t) + " NY"; } },
+      kineticScroll: { touch: true, mouse: false },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true, axisDoubleClickReset: true }
     });
     var quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineType: 1 };
     var line = function (color, width, style) { return chart.addLineSeries(Object.assign({ color: color, lineWidth: width, lineStyle: style }, quiet)); };
-    sCallOld = line("#f4603f", 2, 1); sPutOld = line("#12d2c2", 2, 1);
-    sCall = line("#f4603f", 3, 0); sPut = line("#12d2c2", 3, 0);
+    sCallOld = line("#ff6a4d", 1, 1); sPutOld = line("#16e0cf", 1, 1);
+    sCall = line("#ff6a4d", 3, 0); sPut = line("#16e0cf", 3, 0);
     candle = chart.addCandlestickSeries({ upColor: "#26a671", downColor: "#e0524c", borderVisible: false,
-      wickUpColor: "#26a671", wickDownColor: "#e0524c", priceLineStyle: 3 });
+      wickUpColor: "#26a671", wickDownColor: "#e0524c", priceLineStyle: 3,
+      autoscaleInfoProvider: function (base) {             // زر ↕ يوسع المقياس ليشمل كل السترايكات
+        var r = base();
+        if (!showAll || !r || !G) return r;
+        (G.top_c || []).concat(G.top_p || []).forEach(function (s) {
+          r.priceRange.minValue = Math.min(r.priceRange.minValue, s[0]); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, s[0]);
+        });
+        return r;
+      } });
     chart.subscribeCrosshairMove(function (p) {
       var d = p && p.time && p.seriesData.get(candle);
       if (!d) { $("gmLeg").textContent = ""; return; }
-      var c = p.seriesData.get(sCall) || p.seriesData.get(sCallOld), q = p.seriesData.get(sPut) || p.seriesData.get(sPutOld);
-      $("gmLeg").textContent = hm(p.time) + " | فتح " + d.open.toFixed(1) + " • أعلى " + d.high.toFixed(1) + " • أدنى " + d.low.toFixed(1) +
-        " • إغلاق " + d.close.toFixed(1) + (c && c.value ? " | كول " + fmt(c.value) : "") + (q && q.value ? " • بوت " + fmt(q.value) : "");
-    });
-    chart.subscribeClick(function (p) {                     // لمس عمود يعرض قيمة الجاما
-      if (!p.point || !showBars || p.point.x < $("gmap").clientWidth - 110) return;
-      var hit = null;
-      rows.forEach(function (r) { if (Math.abs(r.y - p.point.y) <= 10 && (!hit || Math.abs(r.y - p.point.y) < Math.abs(hit.y - p.point.y))) hit = r; });
-      if (hit) $("gmLeg").textContent = hit.tag + " | سترايك " + fmt(hit.k) + " | جاما " + (Math.abs(hit.v) / 1e6).toFixed(0) + "M";
+      $("gmLeg").textContent = hm(p.time) + " | فتح " + d.open.toFixed(1) + " • أعلى " + d.high.toFixed(1) + " • أدنى " + d.low.toFixed(1) + " • إغلاق " + d.close.toFixed(1);
     });
     requestAnimationFrame(frame);
     return true;
@@ -62,141 +63,128 @@
       });
       w[1].setData(solid); w[2].setData(old);
     });
-    if (zeroLine) { candle.removePriceLine(zeroLine); zeroLine = null; }
-    if (G.zg) zeroLine = candle.createPriceLine({ price: G.zg, color: "#8b93a3", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "" });
     sig = "";
   }
-  function setBars(list) {
-    if (!chart || !list.length) return;
-    BARS = list; candle.setData(BARS); setWalls();
-    if (!fitted) { fitted = true; chart.timeScale().scrollToRealTime(); }
-  }
 
-  /* دمج الشموع: لقطة اللوحة + اللحظي من Hyperliquid */
-  function merge(list) {
-    var m = {}; BARS.forEach(function (b) { m[b.time] = b; }); list.forEach(function (b) { m[b.time] = b; });
-    return Object.keys(m).map(Number).sort(function (a, b) { return a - b; }).map(function (t) { return m[t]; });
-  }
-  function live() {
-    if (!chart || !window.liveFive) return;
-    var from = BARS.length ? BARS[BARS.length - 1].time - 3600 : Date.now() / 1000 - 12 * 3600;
-    window.liveFive(Math.max(from, Date.now() / 1000 - 86400)).then(function (a) {
-      if (!a.length) return;
-      var r = chart.timeScale().getVisibleLogicalRange(), had = fitted;
-      setBars(merge(a));
-      if (had && r && r.to < BARS.length - 8) chart.timeScale().setVisibleLogicalRange(r);      // لا نقفز لو كنت تتصفح الماضي
-      var fresh = Date.now() / 1000 - a[a.length - 1].time < 600;
-      $("gmLive").textContent = fresh ? "● لحظي" : "○ متوقف"; $("gmLive").className = fresh ? "on" : "";
-    }).catch(function () { $("gmLive").textContent = "○ آخر لقطة"; $("gmLive").className = ""; });
-  }
-  function tick() {                                        // آخر سعر يتحرك داخل الشمعة
-    if (!chart || !BARS.length) return;
-    var p = parseFloat((($("px") || {}).textContent || "").replace(/,/g, ""));
-    if (!isFinite(p) || p === lastPx) return;
-    var first = lastPx === null; lastPx = p;
-    var b = BARS[BARS.length - 1], t = Math.floor(Date.now() / 300000) * 300;
-    if (first || t < b.time || t - b.time > 600) return;
-    if (t > b.time) { BARS.push({ time: t, open: p, high: p, low: p, close: p }); candle.update(BARS[BARS.length - 1]); setWalls(); return; }
-    b.close = p; b.high = Math.max(b.high, p); b.low = Math.min(b.low, p); candle.update(b);
-  }
-
-  /* ───── الطبقة فوق الشارت ───── */
-  function frame() {
-    requestAnimationFrame(frame);
-    if (!G || G.empty || !BARS.length) return;
-    var box = $("gmap").parentNode, W = box.clientWidth - chart.priceScale("right").width(), H = $("gmChart").clientHeight - 26;
-    var last = BARS[BARS.length - 1], lx = chart.timeScale().timeToCoordinate(last.time);
-    var s = [W, H, candle.priceToCoordinate(G.call_wall), candle.priceToCoordinate(G.put_wall), candle.priceToCoordinate(last.close),
-      lx, G.updated, showBars].join("|");
-    if (s === sig) return; sig = s;
-    draw(W, H, last, lx);
-  }
-  function draw(W, H, last, lx) {
-    var cv = $("gmap"), dpr = window.devicePixelRatio || 1;
-    if (W <= 0 || H <= 0) return;
-    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
-    var x = cv.getContext("2d"); x.scale(dpr, dpr);
-    function text(t, px, py, col, size, align, bold) {
-      x.fillStyle = col; x.font = (bold ? "700 " : "400 ") + size + "px " + FONT; x.textAlign = align || "center";
-      x.textBaseline = "middle"; x.direction = /[\u0600-\u06FF]/.test(t) ? "rtl" : "ltr"; x.fillText(t, px, py);
-    }
-    var Y = function (p) { return candle.priceToCoordinate(p); };
-    var price = last.close, y;
-    if (G.zg && (y = Y(G.zg)) !== null && y > 0 && y < H) text("صفر الجاما " + fmt(G.zg), 52, y - 9, "#aab2c0", 11);
-    [[G.call_wall, "#f4603f", "جدار الكول", -11], [G.put_wall, "#12d2c2", "جدار البوت", 12]].forEach(function (w) {
-      if (!w[0] || (y = Y(w[0])) === null || y < 0 || y > H) return;
-      text(w[2] + " " + fmt(w[0]), W * 0.4, y + w[3], w[1], 12.5, "center", true);
-    });
-
-    rows = [];
-    if (showBars) {
-      var collect = function (list, cols, tag) {
-        var mx = Math.max.apply(null, (list || []).map(function (r) { return Math.abs(r[1]); }).concat([1]));
-        (list || []).forEach(function (r, i) {
-          var py = Y(r[0]); if (py === null) return;
-          rows.push({ k: r[0], v: r[1], y: py, tail: Math.abs(r[1]) / mx, col: cols[i], tag: tag + (i + 1) });
-        });
-      };
-      collect(G.top_c, CALL, "C"); collect(G.top_p, PUT, "P");
-      rows.sort(function (a, b) { return a.y - b.y; });
-      var i, yMin = 66, yMax = H - 10;
-      for (i = 0; i < rows.length; i++) rows[i].y = Math.max(rows[i].y, i ? rows[i - 1].y + 15 : yMin);
-      for (i = rows.length - 1; i >= 0; i--) rows[i].y = Math.min(rows[i].y, i < rows.length - 1 ? rows[i + 1].y - 15 : yMax);
-      var bx = W - 58, bw = 36;
-      rows.forEach(function (r) {
-        var len = 6 + r.tail * 24;
-        x.strokeStyle = "#3a4356"; x.lineWidth = 1; x.beginPath(); x.moveTo(bx - len - 10, r.y); x.lineTo(bx - len, r.y); x.stroke();
-        x.globalAlpha = 0.45; x.fillStyle = r.col; x.fillRect(bx - len, r.y - 3.5, len, 7); x.globalAlpha = 1;
-        x.fillRect(bx, r.y - 7, bw, 14);
-        text(fmt(r.k), bx + bw / 2, r.y + 0.5, "#05080d", 10, "center", true);
-        text(r.tag, W - 11, r.y + 0.5, "#c6ccd8", 11);
+  /* خط لكل سترايك على سعره بالضبط + رقمه */
+  function el(cls, html) { var d = document.createElement("div"); d.className = cls; if (html) d.innerHTML = html; $("gmLayer").appendChild(d); return d; }
+  function setLevels() {
+    if (!chart || !G || G.empty) return;
+    lines.forEach(function (l) { candle.removePriceLine(l); }); lines = []; tags = []; names = [];
+    $("gmLayer").innerHTML = "";
+    var add = function (price, color, width, style, axis) {
+      lines.push(candle.createPriceLine({ price: price, color: color, lineWidth: width, lineStyle: style, axisLabelVisible: axis, title: "" }));
+    };
+    [[G.top_c, CALL, "C"], [G.top_p, PUT, "P"]].forEach(function (side) {
+      var mx = Math.max.apply(null, (side[0] || []).map(function (r) { return Math.abs(r[1]); }).concat([1]));
+      (side[0] || []).forEach(function (r, i) {
+        var tag = side[2] + (i + 1);
+        add(r[0], side[1][i] + "66", 1, 2, false);
+        tags.push({ k: r[0], tag: tag, el: el("gmTag", "<i style='width:" + Math.round(5 + Math.abs(r[1]) / mx * 22) + "px;background:" + side[1][i] +
+          "'></i><b style='background:" + side[1][i] + "'>" + fmt(r[0]) + "</b><s>" + tag + "</s>") });
+        tags[tags.length - 1].el.onclick = function () { $("gmLeg").textContent = tag + " | سترايك " + fmt(r[0]) + " | جاما " + (Math.abs(r[1]) / 1e6).toFixed(0) + "M"; };
       });
-    }
-
-    if (G.magnet && lx !== null && (y = Y(G.magnet)) !== null && y > 20 && y < H - 24) {
-      var mx = Math.min(lx + 26, W - 110);
-      if (mx > 34) {
-        x.shadowColor = "#facc15"; x.shadowBlur = 12; x.fillStyle = "#facc15";
-        x.beginPath(); x.arc(mx, y - 13, 7, Math.PI * 0.85, Math.PI * 0.15); x.lineTo(mx, y); x.closePath(); x.fill();
-        x.shadowBlur = 0; x.fillStyle = "#0b0f17"; x.beginPath(); x.arc(mx, y - 14, 2.6, 0, 7); x.fill();
-        x.fillStyle = "#2a2410ee"; x.fillRect(mx - 30, y + 5, 60, 18);
-        x.strokeStyle = "#facc15"; x.lineWidth = 1; x.strokeRect(mx - 30, y + 5, 60, 18);
-        text("المغناطيس", mx, y + 14, "#fde68a", 11, "center", true);
-      }
-    }
-
+    });
+    [[G.call_wall, "#ff6a4d", "جدار الكول", -19, 3], [G.put_wall, "#16e0cf", "جدار البوت", 3, 3], [G.zg, "#aab2c0", "صفر الجاما", -19, 1]].forEach(function (w) {
+      if (!w[0]) return;
+      var n = el("gmName", w[2] + " " + fmt(w[0])); n.style.color = w[1];
+      names.push({ k: w[0], dy: w[3], el: n });
+    });
+    if (G.zg) add(G.zg, "#8b93a3", 1, 2, true);
+    magnet = G.magnet ? { k: G.magnet, el: el("gmPin", "<span>📍</span><em>المغناطيس</em>") } : null;
+    info(); sig = "";
+  }
+  function info() {
+    if (!G || G.empty || !BARS.length) return;
+    var price = BARS[BARS.length - 1].close;
     var pct = function (w) { if (!w) return "—"; var v = (w - price) / price * 100; return (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%"; };
     var move = "ثابتة", h = hist();
     for (var k = h.length - 2; k >= 0; k--) {
       var d = (G.call_wall - h[k].cw) || (G.put_wall - h[k].pw);
       if (d) { move = d > 0 ? "صعدت ▲" : "نزلت ▼"; break; }
     }
-    var info = [["بُعد الكول", pct(G.call_wall)], ["بُعد البوت", pct(G.put_wall)],
-      ["الممر", G.call_wall && G.put_wall ? Math.round(G.call_wall - G.put_wall) + " نقطة" : "—"], ["تحرك الجدران", move]];
-    x.fillStyle = "#151b27d9"; x.strokeStyle = "#2b3446"; x.lineWidth = 1;
-    x.beginPath(); if (x.roundRect) x.roundRect(8, 8, 156, 76, 8); else x.rect(8, 8, 156, 76); x.fill(); x.stroke();
-    info.forEach(function (r, i) {
-      text(r[0], 156, 19 + i * 18, "#9aa4b5", 11, "right");
-      text(r[1], 16, 19 + i * 18, "#f1f5f9", 11.5, "left", true);
-    });
+    $("gmInfo").innerHTML = [["بُعد الكول", pct(G.call_wall)], ["بُعد البوت", pct(G.put_wall)],
+      ["الممر", G.call_wall && G.put_wall ? Math.round(G.call_wall - G.put_wall) + " نقطة" : "—"], ["تحرك الجدران", move]]
+      .map(function (r) { return "<div><span>" + r[0] + "</span><b>" + r[1] + "</b></div>"; }).join("");
   }
 
+  /* تحريك الأرقام مع الشارت (فقط لما يتغير شي) */
+  function frame() {
+    requestAnimationFrame(frame);
+    if (!G || G.empty || !BARS.length) return;
+    var H = $("gmChart").clientHeight - chart.timeScale().height(), axis = chart.priceScale("right").width();
+    var W = $("gmChart").clientWidth - axis, lx = chart.timeScale().timeToCoordinate(BARS[BARS.length - 1].time);
+    var ys = tags.map(function (t) { return candle.priceToCoordinate(t.k); });
+    var s = H + "|" + W + "|" + lx + "|" + showBars + "|" + ys.join(",") + "|" + names.map(function (n) { return candle.priceToCoordinate(n.k); }).join(",");
+    if (s === sig) return; sig = s;
+    var cols = [], above = [], below = [];
+    var order = tags.map(function (t, i) { return { t: t, y: ys[i] }; }).sort(function (a, b) { return a.y - b.y; });
+    order.forEach(function (o) {
+      var t = o.t, y = o.y, out = y === null || y < 9 || y > H - 8;
+      if (out && showBars && y !== null) (y < 9 ? above : below).push(t.tag + " " + fmt(t.k));
+      if (out || !showBars) { t.el.style.display = "none"; return; }
+      var c = 0; while (cols[c] !== undefined && y - cols[c] < 17) c++;      // المتقاربة تصير جنب بعض وكل رقم يبقى على خطه
+      cols[c] = y;
+      t.el.style.display = ""; t.el.style.transform = "translate3d(0," + (y - 8) + "px,0)"; t.el.style.right = (axis + 2 + c * 92) + "px";
+    });
+    $("gmUp").textContent = above.length ? "▲ " + above.join(" • ") : "";
+    $("gmDown").textContent = below.length ? "▼ " + below.join(" • ") : "";
+    $("gmDown").style.bottom = (chart.timeScale().height() + 2) + "px";
+    names.forEach(function (n) {
+      var y = candle.priceToCoordinate(n.k), out = y === null || y < 4 || y > H - 4;
+      n.el.style.display = out ? "none" : "";
+      if (!out) n.el.style.transform = "translate3d(0," + (y + n.dy) + "px,0)";
+    });
+    if (magnet) {
+      var y = candle.priceToCoordinate(magnet.k), x = lx === null ? null : Math.min(lx + 30, W - 140);
+      var hide = y === null || x === null || x < 30 || y < 24 || y > H - 22;
+      magnet.el.style.display = hide ? "none" : "";
+      if (!hide) magnet.el.style.transform = "translate3d(" + Math.round(x - 36) + "px," + Math.round(y - 22) + "px,0)";
+    }
+  }
+
+  /* ───── البيانات ───── */
+  function setBars(list) {
+    if (!chart || !list.length) return;
+    BARS = list; candle.setData(BARS); setWalls(); info();
+    if (!fitted) { fitted = true; chart.timeScale().scrollToRealTime(); }
+  }
+  function push(b) {                                        // تحديث شمعة واحدة بدون إعادة رسم الكل
+    if (!chart || !BARS.length) return;
+    var last = BARS[BARS.length - 1];
+    if (b.time < last.time) return;
+    var x = { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close };
+    if (b.time === last.time) BARS[BARS.length - 1] = x; else BARS.push(x);
+    candle.update(x);
+    if (b.time > last.time) setWalls();
+    info();
+  }
+  window.addEventListener("live5", function (e) {
+    liveAt = Date.now(); push(e.detail);
+    $("gmLive").textContent = "● لحظي"; $("gmLive").className = "on";
+  });
+  function idle() {
+    if (Date.now() - liveAt < 20000) return;
+    $("gmLive").textContent = "○ آخر لقطة"; $("gmLive").className = "";
+  }
+
+  var gStamp = null;
   function load() {
     if (!build()) { setTimeout(load, 1000); return; }
     var q = "?_=" + Date.now();
     var get = function (f) { return fetch("data/" + f + q).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
     Promise.all([get("gamma.json"), get("candles_5m.json")]).then(function (a) {
-      if (a[0]) G = a[0];
-      var snap = a[1] ? a[1].bars.map(function (r) { return { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] }; }) : [];
-      var st = $("mapSt");
-      if (snap.length) {
-        var have = {}; BARS.forEach(function (b) { have[b.time] = 1; });
-        setBars(merge(snap.filter(function (b) { return !have[b.time]; })));     // اللحظي الموجود له الأولوية على اللقطة
-      }
-      if (!G || G.empty) { st.textContent = "بانتظار رسالة الجاما"; return; }
-      var m = Math.max(0, Math.round((Date.now() / 1000 - G.updated) / 60));
-      st.textContent = "الجاما قبل " + (m < 90 ? m + " د" : Math.round(m / 60) + " س") + (m > 60 ? " ⚠️ قديمة" : "");
-      sig = ""; live();
+      var fresh = false;
+      if (a[0] && a[0].updated !== gStamp) { G = a[0]; gStamp = G.updated; fresh = true; }
+      var m = {}, added = false;
+      if (a[1]) a[1].bars.forEach(function (r) { m[r[0]] = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] }; });
+      BARS.forEach(function (b) { m[b.time] = b; });                       // اللحظي الموجود له الأولوية على اللقطة
+      var list = Object.keys(m).map(Number).sort(function (x, y) { return x - y; }).map(function (t) { return m[t]; });
+      if (list.length !== BARS.length) { added = true; setBars(list); }
+      if (!G || G.empty) { $("mapSt").textContent = "بانتظار رسالة الجاما"; return; }
+      var age = Math.max(0, Math.round((Date.now() / 1000 - G.updated) / 60));
+      $("mapSt").textContent = "الجاما قبل " + (age < 90 ? age + " د" : Math.round(age / 60) + " س") + (age > 60 ? " ⚠️ قديمة" : "");
+      if (fresh) { setLevels(); setWalls(); } else if (added) sig = "";
     });
   }
 
@@ -204,19 +192,20 @@
     var ts = chart.timeScale(), r = ts.getVisibleLogicalRange(); if (!r) return;
     var w = (r.to - r.from) * f; ts.setVisibleLogicalRange({ from: r.to - w, to: r.to });
   }
+  function rescale() { chart.priceScale("right").applyOptions({ autoScale: true }); sig = ""; }
   $("gmIn").onclick = function () { if (chart) zoom(0.7); };
   $("gmOut").onclick = function () { if (chart) zoom(1.4); };
   $("gmFit").onclick = function () {
     if (!chart) return;
-    chart.priceScale("right").applyOptions({ autoScale: true });
-    chart.timeScale().applyOptions({ barSpacing: 5.5, rightOffset: 22 }); chart.timeScale().scrollToRealTime();
+    rescale(); chart.timeScale().applyOptions({ barSpacing: 5.5, rightOffset: 22 }); chart.timeScale().scrollToRealTime();
   };
+  $("gmAll").onclick = function () { if (!chart) return; showAll = !showAll; this.classList.toggle("on", showAll); rescale(); };
   $("gmBars").onclick = function () { showBars = !showBars; this.classList.toggle("on", showBars); sig = ""; };
   $("gmFull").onclick = function () {
-    var on = $("gmapBox").classList.toggle("full"); document.body.classList.toggle("gmfull", on);
+    var on = $("gmWrap").classList.toggle("full"); document.body.classList.toggle("gmfull", on);
     this.textContent = on ? "✕" : "⤢";
     if (chart) chart.applyOptions({ handleScroll: { vertTouchDrag: on } });
     sig = "";
   };
-  load(); setInterval(load, 60000); setInterval(live, 10000); setInterval(tick, 1000);
+  load(); setInterval(load, 60000); setInterval(idle, 5000);
 })();

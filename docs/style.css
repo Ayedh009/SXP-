@@ -156,17 +156,25 @@ h2{font-size:17px;margin:0 0 14px}
 .lc span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lc b{direction:ltr}
 .gmap{position:relative;width:100%;height:480px;direction:ltr;background:#0b0f17;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:8px}
 #gmChart{position:absolute;inset:0;z-index:1;isolation:isolate}
-.gmap canvas#gmap{position:absolute;left:0;top:0;z-index:2;pointer-events:none}
-.gmctl{position:absolute;z-index:4;top:8px;right:8px;display:flex;gap:4px}
-.gmctl button{width:30px;height:30px;background:#151b27ee;color:#e5e7eb;border:1px solid #2b3446;border-radius:8px;font:inherit;cursor:pointer;padding:0}
+#gmLayer{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.gmTag{position:absolute;top:0;height:16px;display:flex;align-items:center;justify-content:flex-end;gap:0;direction:ltr;pointer-events:auto;will-change:transform}
+.gmTag i{height:6px;opacity:.55}.gmTag b{width:42px;line-height:16px;text-align:center;font-size:12px;color:#04070c;border-radius:3px;font-variant-numeric:tabular-nums}
+.gmTag s{text-decoration:none;width:22px;text-align:center;font-size:11.5px;font-weight:700;color:#e5e7eb}
+.gmName{position:absolute;left:8px;top:0;font-size:13px;font-weight:700;line-height:16px;direction:rtl;white-space:nowrap;text-shadow:0 0 3px #0b0f17,0 0 3px #0b0f17}
+.gmPin{position:absolute;left:0;top:0;width:72px;display:flex;flex-direction:column;align-items:center}
+.gmPin span{font-size:18px;line-height:22px}.gmPin em{font-style:normal;font-size:11px;font-weight:700;color:#fde68a;background:#2a2410;border:1px solid #facc15;border-radius:4px;padding:0 5px;direction:rtl}
+#gmInfo{position:absolute;z-index:3;left:6px;top:6px;width:164px;background:#151b27;border:1px solid #2b3446;border-radius:8px;padding:5px 8px;direction:rtl;pointer-events:none}
+#gmInfo:empty{display:none}
+#gmInfo div{display:flex;justify-content:space-between;gap:6px;font-size:12px;line-height:19px}#gmInfo span{color:#aab2c0}#gmInfo b{color:#fff;unicode-bidi:plaintext}
+#gmUp,#gmDown{position:absolute;z-index:3;left:6px;font-size:11px;font-weight:600;color:#cbd5e1;background:#151b27;border-radius:5px;padding:1px 6px;pointer-events:none}
+#gmUp{top:96px}#gmDown{bottom:30px}#gmUp:empty,#gmDown:empty,#gmLeg:empty{display:none}
+#gmLeg{position:absolute;z-index:4;left:6px;bottom:52px;font-size:12px;color:#fff;background:#151b27;border-radius:6px;padding:3px 7px;direction:rtl;pointer-events:none;max-width:80%}
+.gmctl{display:flex;gap:5px;align-items:center;direction:ltr;margin-bottom:6px}
+.gmctl button{width:36px;height:32px;background:#151b27;color:#e5e7eb;border:1px solid #2b3446;border-radius:8px;font:inherit;cursor:pointer;padding:0}
 .gmctl button.on{background:#1d4ed8;border-color:#3b82f6}
-#gmLive{position:absolute;z-index:4;top:44px;right:8px;font-size:11px;color:#94a3b8;direction:rtl}
-#gmLive.on{color:#4ade80}
-#gmLeg{position:absolute;z-index:4;left:8px;bottom:30px;font-size:11px;color:#cbd5e1;background:#151b27e6;border-radius:6px;padding:3px 7px;direction:rtl;pointer-events:none;max-width:80%}
-#gmLeg:empty{display:none}
-.gmap.full{position:fixed;inset:0;z-index:100;height:100%;height:100dvh;border-radius:0;margin:0;padding-top:env(safe-area-inset-top);box-sizing:border-box}
-.gmap.full #gmChart,.gmap.full canvas#gmap{top:env(safe-area-inset-top)}
-.gmap.full #gmChart{height:auto}.gmap.full .gmctl{top:calc(env(safe-area-inset-top) + 8px)}.gmap.full #gmLive{top:calc(env(safe-area-inset-top) + 44px)}
+#gmLive{margin-left:auto;font-size:11px;color:#94a3b8;direction:rtl}#gmLive.on{color:#4ade80}
+#gmWrap.full{position:fixed;inset:0;z-index:100;background:#0b0f17;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 6px) 4px env(safe-area-inset-bottom)}
+#gmWrap.full .gmap{flex:1;height:auto;margin:0}
 body.gmfull{overflow:hidden}
 #gmapCard{padding:12px 8px}#gmapCard h2{padding:0 6px}
 #backBtn{position:absolute;z-index:5;top:8px;right:8px;background:#16233aee;color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font:inherit;font-weight:700}
