@@ -103,7 +103,8 @@ with sync_playwright() as p:
         step = 900 if name == "main" else 300       # الرئيسي يفتح على 15 دقيقة
         if not 0 <= now + 3600 - times[-1] < step or any(b - a != step for a, b in zip(times, times[1:])):
             fail(f"gap not filled on {name}: last {times[-1] - now}s, {len(times)} bars")
-    page.once("dialog", lambda d: d.accept(str(round(float(page.inner_text('#px').replace(',', '')) + 2, 2))))
+    target = str(round(float(page.inner_text('#px').replace(',', '')) + 2, 2))   # يُقرأ قبل فتح النافذة
+    page.once("dialog", lambda d: d.accept(target))
     if page.evaluate("() => window.__dash.want") == "hl":
         page.click("#calBtn")
         page.wait_for_timeout(3000)
