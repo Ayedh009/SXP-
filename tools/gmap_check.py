@@ -1,0 +1,86 @@
+"""يفتح اللوحة في متصفح حقيقي بمكتبة الشارت الأصلية ويتأكد أن شارت الجاما يشتغل. يفشل برسالة واضحة."""
+import functools
+import http.server
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+
+from playwright.sync_api import sync_playwright
+
+LIB = sys.argv[1]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def fail(msg):
+    print(f"::error::{msg}")
+    sys.exit(1)
+
+
+site = os.path.join(tempfile.mkdtemp(), "site")
+shutil.copytree(os.path.join(ROOT, "docs"), site)
+os.makedirs(os.path.join(site, "data"), exist_ok=True)
+os.makedirs(os.path.join(site, "vendor"), exist_ok=True)
+shutil.copy(LIB, os.path.join(site, "vendor", "lightweight-charts.standalone.production.js"))
+now = int(time.time()) // 300 * 300
+for tf, sec in (("5m", 300), ("15m", 900), ("1h", 3600), ("4h", 14400), ("1d", 86400)):
+    start = now // sec * sec - 199 * sec
+    bars = [[start + i * sec, 7340, 7346 + i % 5, 7336, 7342, 1] for i in range(200)]
+    with open(os.path.join(site, "data", f"candles_{tf}.json"), "w") as fh:
+        json.dump({"tf": tf, "bars": bars}, fh)
+gamma = {"updated": now, "call_wall": 7350, "put_wall": 7300, "zg": 7306, "magnet": 7350,
+         "top_c": [[7350, 6e8], [7375, 3e8], [7400, 3e8], [7325, 2e8], [7300, 2e8]],
+         "top_p": [[7300, -3e8], [7260, -2e8], [7210, -1e8], [7275, -1e8], [7200, -1e8]],
+         "history": [{"t": now - 20000, "cw": 7340, "pw": 7275}, {"t": now - 6000, "cw": 7350, "pw": 7300}]}
+with open(os.path.join(site, "data", "gamma.json"), "w") as fh:
+    json.dump(gamma, fh)
+
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)
+handler.func.log_message = lambda *a: None
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+with sync_playwright() as p:
+    browser = p.webkit.launch()                    # نفس محرك سفاري في الآيفون
+    page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, service_workers="block")
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*hyperliquid*/**", lambda r: r.abort())
+    page.route("**/*workers.dev/**", lambda r: r.abort())
+    page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html")
+    page.wait_for_timeout(4000)
+    state = "() => { const s = window.__gmap; return s ? {bars: s.bars.length, lines: s.lines.length, "\
+            "walls: s.cw.data().length, y: s.candle.priceToCoordinate(7350), " \
+            "range: s.chart.timeScale().getVisibleLogicalRange()} : null; }"
+    a = page.evaluate(state)
+    if errors:
+        fail("page errors: " + " | ".join(errors[:4]))
+    if not a or a["bars"] != 200 or a["lines"] < 9 or not a["walls"] or a["y"] is None:
+        fail(f"chart not drawn: {a}")
+    chips = page.locator("#gmChips .lc").count()
+    if chips < 9:
+        fail(f"level chips missing: {chips}")
+    page.evaluate("t => window.dispatchEvent(new CustomEvent('live5', {detail: {time: t, open: 7342, high: 7349, low: 7338, close: 7348}}))", now + 300)
+    page.wait_for_timeout(1500)
+    if page.evaluate(state)["bars"] != 201 or "لحظي" not in page.inner_text("#gmLive"):
+        fail("live update did not reach the gamma chart")
+    box = page.locator("#gmChart").bounding_box()
+    page.locator("#gmChart").scroll_into_view_if_needed()
+    page.click("#gmOut")
+    page.wait_for_timeout(500)
+    if page.evaluate(state)["range"]["from"] >= a["range"]["from"]:
+        fail("zoom button does nothing")
+    for tf in ("15m", "1h", "1d", "5m"):
+        page.click(f"#gmTfs button[data-tf='{tf}']")
+        page.wait_for_timeout(700)
+        if page.evaluate(state)["bars"] != 200:
+            fail(f"timeframe {tf} did not load")
+    for button in ("gmBars", "gmBars", "gmWalls", "gmWalls", "gmAll", "gmFit", "gmFull", "gmFull"):
+        page.click("#" + button)
+    if errors:
+        fail("page errors: " + " | ".join(errors[:4]))
+    print("gamma chart ok", a, box)
+    browser.close()

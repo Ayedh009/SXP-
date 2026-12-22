@@ -523,6 +523,7 @@
   function onBar3(b) {
     S.src.last = Date.now(); setPrice(b.close, b.time);
     var x = shifted(b, S.offset || 0), last = S.bars[S.bars.length - 1];
+    window.dispatchEvent(new CustomEvent("live5", { detail: x }));
     if (last && last.time === x.time) { last.high = Math.max(last.high, x.high); last.low = Math.min(last.low, x.low); last.close = x.close; S.candle.update(last); }
     else if (!last || x.time > last.time) { x.value = 0; S.bars.push(x); S.candle.update(x); }
   }

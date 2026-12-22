@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <header class="top">
@@ -80,20 +80,27 @@
       <div id="gmBody" class="gmbody">لا توجد جاما بعد. أرسل رسالة الجاما للبوت وتظهر هنا تلقائياً.</div>
     </section>
     <section class="card" id="gmapCard">
-      <h2>خريطة الجاما <small id="mapSt" class="gmage"></small></h2>
+      <h2>شارت الجاما <small id="mapSt" class="gmage"></small></h2>
       <div id="gmWrap">
-        <div class="gmctl">
-          <button id="gmIn" type="button" title="تكبير">＋</button><button id="gmOut" type="button" title="تصغير">－</button>
-          <button id="gmFit" type="button" title="آخر شمعة">⟲</button><button id="gmAll" type="button" title="كل المستويات">↕</button>
-          <button id="gmBars" type="button" class="on" title="أرقام C و P">▤</button><button id="gmFull" type="button" title="ملء الشاشة">⤢</button>
-          <span id="gmLive"></span>
+        <div class="toolbar">
+          <div class="tfs" id="gmTfs">
+            <button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1H</button>
+            <button data-tf="4h">4H</button><button data-tf="1d">1D</button>
+          </div>
+          <div class="tog"><button id="gmBars" type="button" class="on">C/P</button><button id="gmWalls" type="button" class="on">مسار الجدران</button><button id="gmAll" type="button">كل المستويات</button></div>
         </div>
-        <div class="gmap">
-          <div id="gmChart"></div><div id="gmLayer"></div>
-          <div id="gmInfo"></div><div id="gmUp"></div><div id="gmDown"></div><div id="gmLeg"></div>
+        <div class="chartwrap">
+          <div id="gmChart"></div>
+          <div class="ctl">
+            <button id="gmIn" type="button" title="تكبير">＋</button><button id="gmOut" type="button" title="تصغير">－</button>
+            <button id="gmFit" type="button" title="إعادة الضبط">⟲</button><button id="gmFull" type="button" title="ملء الشاشة">⤢</button>
+          </div>
+          <div id="gmTimer"></div>
+          <div class="legend" id="gmLeg"></div>
         </div>
+        <div class="gmfoot"><div id="gmInfo"></div><span id="gmLive"></span></div>
+        <div class="lgchips" id="gmChips"></div>
       </div>
-      <small class="hint" id="mapNote">C1 و P1 أقوى جدار، وطول الذيل بحجم الجاما.</small>
     </section>
     <section class="card">
       <h2>تنبيهات البوت</h2>
@@ -101,12 +108,12 @@
     </section>
   </aside>
 </main>
-<script src="config.js"></script>
-<script src="lib.js"></script>
+<script src="config.js?v=19"></script>
+<script src="lib.js?v=19"></script>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
-<script src="app.js"></script>
-<script src="gamma.js"></script>
-<script src="gmap.js"></script>
-<script src="ladder.js"></script>
+<script src="app.js?v=19"></script>
+<script src="gamma.js?v=19"></script>
+<script src="gmap.js?v=19"></script>
+<script src="ladder.js?v=19"></script>
 </body>
 </html>

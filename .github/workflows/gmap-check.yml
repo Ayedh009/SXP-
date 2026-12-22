@@ -1,0 +1,26 @@
+name: Gamma Chart Check
+
+# يفحص شارت الجاما في متصفح حقيقي (محرك سفاري) بمكتبة الشارت الأصلية.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["docs/**", "tools/gmap_check.py", ".github/workflows/gmap-check.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps webkit
+      - run: |
+          mkdir -p /tmp/lw && cd /tmp/lw
+          npm pack lightweight-charts@4.2.3 --silent && tar xzf lightweight-charts-4.2.3.tgz
+          python "$GITHUB_WORKSPACE/tools/gmap_check.py" /tmp/lw/package/dist/lightweight-charts.standalone.production.js

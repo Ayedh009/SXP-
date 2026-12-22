@@ -1,5 +1,5 @@
 /* خدمة PWA: الهيكل من الكاش أولاً مع تحديث بالخلفية، والبيانات من الشبكة أولاً (وآخر نسخة عند انقطاع الاتصال). */
-var V = "spx-dash-v18";
+var V = "spx-dash-v19";
 var SHELL = ["./", "index.html", "style.css", "app.js", "lib.js", "gamma.js", "gmap.js", "ladder.js", "config.js", "manifest.webmanifest",
   "vendor/lightweight-charts.standalone.production.js", "icons/icon-192.png"];
 self.addEventListener("install", function (e) {
@@ -14,6 +14,6 @@ self.addEventListener("fetch", function (e) {
   var r = e.request, u = new URL(r.url);
   if (r.method !== "GET" || u.origin !== location.origin) return;       // Hyperliquid وغيره: مباشرة من الشبكة
   /* شبكة أولاً للكل (حتى يوصلك آخر إصدار فوراً)، والكاش فقط عند انقطاع الاتصال */
-  e.respondWith(fetch(r).then(function (res) { var c = res.clone(); caches.open(V).then(function (k) { k.put(r, c); }); return res; })
+  e.respondWith(fetch(r, { cache: "no-cache" }).then(function (res) { var c = res.clone(); caches.open(V).then(function (k) { k.put(r, c); }); return res; })
     .catch(function () { return caches.match(r, { ignoreSearch: true }); }));
 });
