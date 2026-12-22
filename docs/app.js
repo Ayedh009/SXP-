@@ -464,12 +464,12 @@
           if (y !== null && y > 8 && y < h - 28) items.push({ y: y, t: t });
         });
         items.sort(function (a, b) { return a.y - b.y; }); S.tdrawn = items.length;
-        var prev = -99; items.forEach(function (it) { it.ly = Math.max(it.y, prev + 26); prev = it.ly; });
-        ctx.font = "bold 12px system-ui,Tahoma,sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
+        var prev = -99; items.forEach(function (it) { it.ly = Math.max(it.y, prev + 22); prev = it.ly; });
+        ctx.font = "bold 11px system-ui,Tahoma,sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
         items.forEach(function (it) {
-          var txt = it.t.title + " — " + L.fmt(it.t.price, 1), wd = ctx.measureText(txt).width + 18, x1 = 12 + wd, y0 = it.ly - 11;
+          var txt = it.t.title + " — " + L.fmt(it.t.price, 1), wd = ctx.measureText(txt).width + 18, x1 = 8 + wd, y0 = it.ly - 9;
           ctx.fillStyle = "rgba(11,18,32,.82)"; ctx.strokeStyle = it.t.color; ctx.lineWidth = 1.5;
-          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(12, y0, wd, 22, 7); else ctx.rect(12, y0, wd, 22); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(8, y0, wd, 18, 6); else ctx.rect(8, y0, wd, 18); ctx.fill(); ctx.stroke();
           ctx.fillStyle = it.t.color; ctx.fillText(txt, x1 - 9, it.ly + 1);
         });
       }
@@ -547,9 +547,11 @@
     var prev = S.lastPx;
     S.price = p; S.lastPx = p;
     $("px").textContent = L.fmt(p);
+    try { $("hPx").textContent = L.fmt(p); } catch (e) { }
     if (S.prevClose) {
       var ch = (p / S.prevClose - 1) * 100, e = $("chg");
       e.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%"; e.className = "chg " + (ch >= 0 ? "up" : "down");
+      try { $("hChg").textContent = e.textContent; $("hChg").className = e.className; } catch (e2) { }
     }
     if (prev !== null && S.levels && !S.backfill) {                                   // اختراق مستوى بين تحديثين
       S.levels.levels.forEach(function (x) {

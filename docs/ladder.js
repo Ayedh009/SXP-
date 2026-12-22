@@ -123,7 +123,7 @@
     var g = function (i) { return $(i); };
     if (!g("hPx")) return;
     g("hPx").textContent = g("px").textContent; g("hChg").textContent = g("chg").textContent; g("hChg").className = g("chg").className;
-    g("hTf").textContent = g("tfName").textContent;
+    g("hTf").textContent = g("tfName").textContent; if (g("sigBadge").textContent === "—") badge();
     g("hSig").className = g("sigBadge").className; g("hSig").textContent = g("sigBadge").textContent;
   }
   document.addEventListener("DOMContentLoaded", function () { $("hPop").onclick = function () { $("popBtn").click(); }; });
