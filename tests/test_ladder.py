@@ -21,6 +21,7 @@ class LadderTest(unittest.TestCase):
         self.assertEqual(first[0], 7380)
         self.assertEqual(first[3], first[1] + first[2])
         self.assertNotIn("premium", str(d))
+        self.assertIn("hz", d)
         self.assertEqual(d["call_pct"] + d["put_pct"], 100)
 
     def test_indicators(self):

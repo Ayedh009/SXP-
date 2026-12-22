@@ -59,8 +59,20 @@ def build(rows, price, now, gex, span=60, step=5):
     if cs + ps <= 0:
         cs = sum(r[1] for r in out["liq"])
         ps = -sum(r[2] for r in out["liq"])
+    hz = {}
+    for side, r in (("call", "C"), ("put", "P")):
+        cands = []
+        for o in ch:
+            if o["right"] != r or o["k"] % 5 or o["mid"] <= 0.05:
+                continue
+            dist = (o["k"] - price) if r == "C" else (price - o["k"])
+            if 3 <= dist <= 40 and o["mid"] <= 3.0:
+                be = o["k"] + o["mid"] if r == "C" else o["k"] - o["mid"]
+                cands.append(dict(k=o["k"], px=round(o["mid"], 2), be=round(be, 2), dist=round(dist, 1), vol=int(o["vol"])))
+        cands.sort(key=lambda c: c["dist"])
+        hz[side] = cands[:3]
     share = round(100 * cs / (cs + ps)) if cs + ps > 0 else 50
-    return dict(exp=str(exp), tabs=out, call_pct=share, put_pct=100 - share)
+    return dict(exp=str(exp), hz=hz, tabs=out, call_pct=share, put_pct=100 - share)
 
 
 def rsi(closes, n=14):

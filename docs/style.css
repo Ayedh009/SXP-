@@ -162,3 +162,6 @@ body.chartonly .layout{padding:0}
 .hr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hero .badge.sig{font-size:15px;padding:8px 16px}
 .top .badges .badge.sig,.top .popbtn{display:none}
 body.chartonly .hero{display:none}
+#hzCard{border-radius:22px;border-color:#7c2d12}#hzCard h2{color:#fb923c}
+.hzs{font-weight:800;margin:10px 0 4px}.hzr{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:8px 10px;margin-bottom:6px;border:1px solid var(--line);border-radius:12px;background:#0b1220;font-size:13px}
+.hzr b{font-size:16px}.hzr.hit{border-color:#10b981;background:#0f2a26}
