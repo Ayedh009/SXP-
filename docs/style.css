@@ -156,3 +156,9 @@ h2{font-size:17px;margin:0 0 14px}
 #backBtn{position:absolute;z-index:5;top:8px;right:8px;background:#16233aee;color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font:inherit;font-weight:700}
 body.chartonly .top,body.chartonly .dirbar,body.chartonly .side,body.chartonly .foot{display:none}
 body.chartonly .layout{padding:0}
+
+.hero{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 18px 0;padding:16px 20px;border-radius:22px;border:1px solid #1e3a5f;background:linear-gradient(135deg,#0f1b30,#0b1220)}
+.hero small{color:#94a3b8;font-size:13px}.hp{display:flex;align-items:baseline;gap:10px;direction:ltr}.hp b{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums}
+.hr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hero .badge.sig{font-size:15px;padding:8px 16px}
+.top .badges .badge.sig,.top .popbtn{display:none}
+body.chartonly .hero{display:none}

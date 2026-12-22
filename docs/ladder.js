@@ -97,5 +97,14 @@
       [].forEach.call($("ltabs").children, function (b) { b.classList.toggle("on", b.dataset.t === t); }); ladder();
     });
   });
+  function hero() {
+    var g = function (i) { return $(i); };
+    if (!g("hPx")) return;
+    g("hPx").textContent = g("px").textContent; g("hChg").textContent = g("chg").textContent; g("hChg").className = g("chg").className;
+    g("hTf").textContent = g("tfName").textContent;
+    g("hSig").className = g("sigBadge").className; g("hSig").textContent = g("sigBadge").textContent;
+  }
+  document.addEventListener("DOMContentLoaded", function () { $("hPop").onclick = function () { $("popBtn").click(); }; });
+  setInterval(hero, 800);
   load(); setInterval(load, 30000); setInterval(function () { if (D) { planCard(); ladder(); } }, 5000);
 })();
