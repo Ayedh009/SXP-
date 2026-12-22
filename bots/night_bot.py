@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 import statistics
 import time
 import traceback
@@ -85,6 +86,40 @@ def merge_live(es, live, now):
     return [c for c in es if c.t <= cut] + tail
 
 
+CAL = {"adj": 0.0, "t": 0.0}      # معايرتك اليدوية للسعر اللحظي (أمر: معايرة 7345.5)
+CAL_HOURS = 14                      # تنتهي بعدها لأن الفرق يتغير من يوم ليوم
+CAL_RE = re.compile(r"^\s*معاير[ةه]\s*([\d,]+(?:\.\d+)?|الغاء|إلغاء)?\s*$")
+
+
+def cal_adj():
+    return CAL["adj"] if time.time() - CAL["t"] < CAL_HOURS * 3600 else 0.0
+
+
+def calibrate(state, text):
+    """يرجع رد أمر المعايرة، أو None لو النص مو أمر معايرة."""
+    m = CAL_RE.match(text or "")
+    if not m:
+        return None
+    arg = m.group(1)
+    if not arg:
+        return (f"الفرق المضاف الحين: {cal_adj():+.1f}\nأرسل: معايرة وبعدها السعر الصحيح عندك، مثال: معايرة 7345.5\n"
+                "للإلغاء: معايرة الغاء")
+    if arg in ("الغاء", "إلغاء", "0"):
+        CAL.update(adj=0.0, t=0.0)
+        state["cal"] = dict(CAL)
+        return "✅ ألغيت المعايرة، رجع السعر مثل ما يحسبه البوت."
+    ns = snapshot()
+    if not ns or ns.stale:
+        return "⏸️ ما فيه سعر لحظي الحين أعاير عليه."
+    real = float(arg.replace(",", ""))
+    adj = cal_adj() + real - ns.price
+    if abs(adj) > 30:
+        return f"⚠️ الفرق كبير ({real - ns.price:+.1f}). سعر البوت الحين {ns.price:,.2f}، تأكد من الرقم."
+    CAL.update(adj=round(adj, 2), t=time.time())
+    state["cal"] = dict(CAL)
+    return (f"✅ تمت المعايرة: {ns.price:,.2f} ← {real:,.2f}\nأضيف {CAL['adj']:+.1f} على أسعار الليل لمدة {CAL_HOURS} ساعة.")
+
+
 def snapshot():
     now = datetime.now(s.NY)
     spx = [c for c in api.candles("^GSPC", "MINUTE_5", 1000) if in_rth(c.t)]
@@ -107,6 +142,7 @@ def snapshot():
     # فرق ES عن SPX من آخر ساعة مشتركة بينهم
     cash = {c.t: c.c for c in spx}
     basis = statistics.median([c.c - cash[c.t] for c in es if c.t in cash][-12:] or [0])
+    basis -= cal_adj()
 
     def shift(c):
         return s.Candle(c.t, c.o - basis, c.h - basis, c.l - basis, c.c - basis, c.v)
@@ -266,6 +302,10 @@ def handle(state, message):
         elif not chart.send(ns, s.TG_TOKEN, chat, text, api):
             s.tg_send("⏸️ ما قدرت أرسم الحين.", chat)
         return
+    reply = calibrate(state, text)
+    if reply:
+        s.tg_send(reply, chat)
+        return
     if gex.is_user_message(text):
         ns = None
         try:
@@ -328,6 +368,7 @@ def main():
     until = now + (timedelta(minutes=int(test)) if test else MAX_RUN)
     state, checked, alerted = load(), 0.0, 0.0
     state["follows"] = follow.load()          # ملف مشترك مع بوت النهار
+    CAL.update(state.get("cal") or {})
     try:
         STATS.update(sessions.load())
     except Exception as e:                      # بدون إحصائيات يكمل البوت
