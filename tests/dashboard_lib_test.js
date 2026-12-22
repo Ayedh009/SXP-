@@ -97,4 +97,19 @@ t("مؤقت إغلاق الشمعة", () => {
   assert.strictEqual(L.nextClose("5m", ts("2026-12-19T12:02:10-05:00")), ts("2026-12-19T12:05:00-05:00"));   // السبت: شموع Hyperliquid مستمرة
   assert.strictEqual(L.clockText(272), "04:32"); assert.strictEqual(L.clockText(3725), "1:02:05");
 });
+t("تعبئة الفجوة", () => {
+  const t0 = ts("2026-12-21T03:00:00-05:00"), bar = (i, c) => ({ time: t0 + i * 300, open: c, high: c + 1, low: c - 1, close: c, value: 1 });
+  const snap = [bar(0, 10), bar(1, 11), bar(2, 12)], five = [];
+  for (let i = 0; i < 20; i++) five.push(bar(i, 100 + i));
+  five.forEach((b) => { b.value = 0; });
+  const out = L.fill(snap.concat([bar(19, 119)]), "5m", five, t0 + 2 * 300);      // شمعة لحظية وصلت قبل التعبئة
+  assert.strictEqual(out.length, 20);
+  out.forEach((b, i) => assert.strictEqual(b.time, t0 + i * 300));
+  assert.strictEqual(out[0].close, 10);                                            // القديم من اللقطة ما يتغير
+  assert.strictEqual(out[2].open, 12); assert.strictEqual(out[2].close, 102);
+  assert.strictEqual(out[10].close, 110);
+  const big = L.fill([{ time: t0, open: 10, high: 11, low: 9, close: 10 }, { time: t0 + 3600, open: 119, high: 119, low: 119, close: 119 }], "15m", five, t0);
+  assert.strictEqual(big[0].open, 10); assert.strictEqual(big[0].close, 102);
+  assert.strictEqual(big[4].open, 112); assert.strictEqual(big[4].close, 114);       // الشمعة الناقصة تُبنى كاملة
+});
 console.log(`${n} اختبار نجح`);

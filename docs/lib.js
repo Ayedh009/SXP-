@@ -137,6 +137,27 @@
     return nb;
   }
 
+  /* تعبئة الشموع الفايتة (بعد الرجوع للصفحة أو بعد لقطة قديمة). fives شموع لحظية صغيرة مرتبة بمعيار SPX،
+     و snapLast وقت آخر شمعة في اللقطة: ما قبله يبقى كما هو، وما بعده يُبنى كاملاً من اللحظي. يرجع مصفوفة جديدة. */
+  function fill(series, tf, fives, snapLast) {
+    var map = {}, agg = {}, keys = [];
+    series.forEach(function (b) { map[b.time] = b; });
+    fives.forEach(function (b) {
+      if (tf === "1d" && !market(b.time).open) return;
+      var t = bucket(tf, b.time), a = agg[t];
+      if (!a) { agg[t] = { time: t, open: b.open, high: b.high, low: b.low, close: b.close, value: 0 }; keys.push(t); }
+      else { a.high = Math.max(a.high, b.high); a.low = Math.min(a.low, b.low); a.close = b.close; }
+    });
+    keys.forEach(function (t) {
+      var a = agg[t], x = map[t], covered = fives[0].time <= t;
+      if (snapLast && t < snapLast) { if (!x && covered) map[t] = a; return; }
+      if (!x) { if (covered || t > (snapLast || 0)) map[t] = a; return; }
+      if (covered && t !== snapLast) { a.value = x.value || 0; map[t] = a; return; }
+      map[t] = { time: t, open: x.open, high: Math.max(x.high, a.high), low: Math.min(x.low, a.low), close: a.close, value: x.value || 0 };
+    });
+    return Object.keys(map).map(Number).sort(function (p, q) { return p - q; }).map(function (t) { return map[t]; });
+  }
+
   /* حالة المستوى مقابل السعر (للوحة الجانبية). side = اتجاه الصفقة (+1 صعود). */
   function levelState(role, level, price, side) {
     var above = price >= level;
@@ -156,7 +177,7 @@
     return (withDay ? t.mo + "/" + t.d + " " : "") + p(t.h) + ":" + p(t.mi);
   }
 
-  var api = { ny: ny, market: market, bucket: bucket, snap: snap, median: median, offset: offset, offsetStats: offsetStats, merge: merge,
+  var api = { ny: ny, market: market, bucket: bucket, snap: snap, median: median, offset: offset, offsetStats: offsetStats, merge: merge, fill: fill,
     levelState: levelState, fmt: fmt, hm: hm, nextClose: nextClose, clockText: clockText, TZ: TZ };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== "undefined" ? self : this);

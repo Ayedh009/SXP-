@@ -178,3 +178,5 @@ body.chartonly .hero{display:none}
 .hzr b{font-size:16px}.hzr.hit{border-color:#10b981;background:#0f2a26}
 .heropre{white-space:pre-wrap;word-break:break-word;margin:0;font:inherit;font-size:14px;line-height:1.9;color:#e2e8f0}
 .toolbar .tog{flex-wrap:wrap;max-width:100%}
+
+.calbtn{background:#18233a;color:#cbd5e1;border:1px solid #2b3a57;border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}

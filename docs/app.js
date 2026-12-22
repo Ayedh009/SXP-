@@ -155,7 +155,9 @@
       p = getJSON(C.DATA_URL + "candles_" + tf + ".json").then(function (d) { return d.bars; });
     }
     return p.then(function (rows) {
-      var r = toBars(rows); S.bars = r.bars;
+      var r = toBars(rows), snapLast = r.bars.length ? r.bars[r.bars.length - 1].time : 0;
+      if (keepView && S.barsTf === tf) r.bars = r.bars.concat(S.bars.filter(function (b) { return b.time > snapLast; }));   // الشموع اللحظية تبقى
+      S.bars = r.bars; S.barsTf = tf; S.snapLast = snapLast;
       var range = keepView ? S.chart.timeScale().getVisibleLogicalRange() : null;
       S.candle.setData(S.bars); S.vol.setData(r.vols);
       if (range) S.chart.timeScale().setVisibleLogicalRange(range); else initialView();
@@ -518,19 +520,68 @@
     window.dispatchEvent(new CustomEvent("live5", { detail: b }));       // لخريطة الجاما
     if (S.tf === "3m") return;
     var bar = L.merge(S.bars, S.tf, b);
-    if (bar) S.candle.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+    if (bar && bar.time >= S.bars[S.bars.length - 1].time) S.candle.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
   }
   function onBar3(b) {
     S.src.last = Date.now(); setPrice(b.close, b.time);
-    var x = shifted(b, S.offset || 0), last = S.bars[S.bars.length - 1];
+    var x = b, last = S.bars[S.bars.length - 1];
     window.dispatchEvent(new CustomEvent("live5", { detail: x }));
     if (last && last.time === x.time) { last.high = Math.max(last.high, x.high); last.low = Math.min(last.low, x.low); last.close = x.close; S.candle.update(last); }
     else if (!last || x.time > last.time) { x.value = 0; S.bars.push(x); S.candle.update(x); }
   }
+  function fillBars(fives) {                                      // يعبي الفجوة دفعة واحدة
+    if (S.paused || !fives.length) return;
+    var n = S.bars.length, range = S.chart.timeScale().getVisibleLogicalRange(), atEnd = range && range.to >= n - 2;
+    S.bars = L.fill(S.bars, S.tf, fives, S.snapLast);
+    var rows = toBars(S.bars.map(function (b) { return [b.time, b.open, b.high, b.low, b.close, b.value || 0]; }));
+    S.candle.setData(rows.bars); S.vol.setData(rows.vols);
+    var add = S.bars.length - n;
+    if (range) S.chart.timeScale().setVisibleLogicalRange(atEnd ? { from: range.from + add, to: range.to + add } : range);
+    var last = fives[fives.length - 1];
+    window.__fill5 = fives;
+    window.dispatchEvent(new CustomEvent("fill5", { detail: fives }));
+    S.lastPx = null; setPrice(last.close, last.time);             // بدون تنبيهات اختراق قديمة
+    legend(S.bars[S.bars.length - 1]); updEma(true); S.sig = "";
+  }
   function stopFeed() {
+    S.gen = (S.gen || 0) + 1;
     if (S.ws) { try { S.ws.onclose = null; S.ws.close(); } catch (e) { /* تجاهل */ } S.ws = null; }
     clearInterval(S.poll); S.poll = null;
   }
+  function fillFrom() {
+    var now = Date.now() / 1000;
+    return Math.max(now - 4 * 86400, Math.min(S.snapLast || now - 3600, now - 3600));
+  }
+  /* معايرة سعر Hyperliquid يدوياً: تُحفظ على الجهاز 14 ساعة */
+  function calAdj() {
+    var c = jget("cal", null);
+    return c && Date.now() - c.t < 14 * 3600000 ? +c.adj || 0 : 0;
+  }
+  function calibrate() {
+    if (S.want !== "hl") { note("المعايرة للسعر الليلي فقط؛ الآن السعر من Yahoo وهو دقيق", 6000); return; }
+    var v = window.prompt("اكتب سعر SPX الصحيح الآن (اتركه فاضي لإلغاء المعايرة)", "");
+    if (v === null) return;
+    v = v.replace(/[٠-٩]/g, function (d) { return "٠١٢٣٤٥٦٧٨٩".indexOf(d); }).replace("٫", ".").replace(/[,\s]/g, "");
+    var adj = 0;
+    if (v) {
+      var p = Number(v);
+      adj = S.price === null ? NaN : +(calAdj() + p - S.price).toFixed(2);
+      if (!isFinite(adj) || Math.abs(adj) > 30) { note("الرقم بعيد عن السعر الحالي (أكثر من 30 نقطة)، تأكد منه", 7000); return; }
+    }
+    jset("cal", { adj: adj, t: Date.now() });
+    loadTF(S.tf, false);
+    note(adj ? "تمت المعايرة: " + (adj > 0 ? "+" : "") + adj + " نقطة" : "ألغيت المعايرة", 5000);
+  }
+  /* الرجوع للصفحة: الآيفون يوقف البث بالخلفية، فنعيده ونعبي الفايت */
+  function resume() {
+    if (document.visibilityState === "hidden" || !S.chart || !S.bars.length) return;
+    if (Date.now() - (resume.t || 0) < 3000) return;
+    resume.t = Date.now(); S.snap5 = null; S.wsTries = 0;
+    loadTF(S.tf, true); refreshStatic(false);
+  }
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pageshow", resume);
+  window.addEventListener("online", resume);
   function wantSource() {
     var m = L.market(Date.now() / 1000);
     if (m.state === "rth" && S.yahoo !== false && (C.PROXY_URL || S.yahoo === true)) return "yahoo";
@@ -541,8 +592,16 @@
     if (!force && want === S.want && (S.ws || S.poll)) return;
     stopFeed(); S.want = want;
     var m = L.market(Date.now() / 1000);
-    if (want === "yahoo") return startYahoo();
+    if (want === "yahoo") {                                          // Yahoo يعطي آخر دقائق فقط، فالفجوة تتعبى من Hyperliquid
+      var g = S.gen;
+      return computeOffset().then(function (off) {
+        if (off === null || g !== S.gen) return;
+        return hlCandles("5m", fillFrom()).then(function (a) { if (g === S.gen) fillBars(a.map(function (b) { return shifted(b, off + calAdj()); })); });
+      }).catch(function () { }).then(function () { if (g === S.gen) startYahoo(); });
+    }
+    var gen = S.gen;
     computeOffset().then(function (off) {
+      if (gen !== S.gen) return;                                      // بدأ بث أحدث
       if (off === null && S.tf !== "3m") {
         // بدون فرق ثابت ما نخلط أسعار Hyperliquid مع شموع SPX
         setSrc("none", "التحديث اللحظي متوقف (لا توجد شموع مشتركة)", "bad");
@@ -550,24 +609,27 @@
         return;
       }
       S.offsetWarned = false;
-      $("basis").textContent = "فرق Hyperliquid عن SPX: " + L.fmt(off, 1);
-      startHL(off || 0, m);
+      var adj = calAdj();
+      $("basis").textContent = "فرق Hyperliquid عن SPX: " + L.fmt(off, 1) + (adj ? " | معايرتك: " + (adj > 0 ? "+" : "") + L.fmt(adj, 2) : "");
+      startHL((off || 0) + adj, m);
     });
   }
   function startHL(off, m) {
     var name = "Hyperliquid 24/7" + (m.state === "rth" && !C.PROXY_URL ? " (بدل Yahoo: بدون وسيط)" : "");
     setSrc("hl", name + " — يتصل…", "warn");
-    var from = (S.bars.length ? S.bars[S.bars.length - 1].time : Date.now() / 1000 - 3600) - 3600;
-    var iv = S.tf === "3m" ? "3m" : "5m";
-    var apply = function (b) { var x = shifted(b, off); if (S.tf === "3m") onBar3(b); else onBar5(x); };
-    S.backfill = true;
-    hlCandles(iv, Math.max(from, Date.now() / 1000 - 86400)).then(function (a) { a.forEach(apply); S.backfill = false; S.lastPx = S.price; })
-      .catch(function () { S.backfill = false; });
+    var iv = S.tf === "3m" ? "3m" : "5m", gen = S.gen;
+    var apply = function (b) { var x = shifted(b, off); if (S.tf === "3m") onBar3(x); else onBar5(x); };
+    var backfill = function () {
+      return hlCandles(iv, fillFrom()).then(function (a) { if (gen === S.gen) fillBars(a.map(function (b) { return shifted(b, off); })); })
+        .catch(function () { });
+    };
+    backfill();
     var ws;
     try { ws = new WebSocket(C.HL_WS); } catch (e) { return pollHL(apply, iv, name); }
     S.ws = ws;
     ws.onopen = function () {
       S.wsTries = 0; setSrc("hl", name + " — لحظي", "ok");
+      backfill();
       ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: C.HL_COIN, interval: iv } }));
     };
     ws.onmessage = function (ev) {
@@ -645,7 +707,7 @@
     var m = L.market(Date.now() / 1000), e = $("mkt");
     var t = { rth: ["السوق مفتوح (الجلسة الرسمية)", "ok"], eth: ["السوق مغلق (جلسة ليلية: عقود ES)", "warn"], closed: ["السوق مغلق (عطلة)", ""], "break": ["استراحة العقود", ""] }[m.state];
     e.className = "badge " + t[1]; e.lastChild.textContent = t[0];
-    if (S.src.last && Date.now() - S.src.last > 90000 && S.src.kind === "hl" && S.want === "hl" && L.market(Date.now() / 1000).state !== "closed") setSrc("hl", S.src.name.split(" — ")[0] + " — بدون تحديث", "warn");
+    if (S.src.last && Date.now() - S.src.last > 90000 && S.src.kind === "hl" && S.want === "hl" && L.market(Date.now() / 1000).state !== "closed") { setSrc("hl", S.src.name.split(" — ")[0] + " — بدون تحديث", "warn"); S.src.last = Date.now(); startFeed(true); }
     var w = wantSource(); if (w !== S.want) startFeed(true);
   }
 
@@ -656,6 +718,7 @@
     ts.setVisibleLogicalRange({ from: r.to - span, to: r.to });
   }
   function bind() {
+    $("calBtn").onclick = calibrate;
     $("zin").onclick = function () { zoom(0.7); };
     $("zout").onclick = function () { zoom(1.45); };
     $("zfit").onclick = function () { S.chart.priceScale("right").applyOptions({ autoScale: true }); initialView(); };

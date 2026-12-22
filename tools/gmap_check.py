@@ -48,7 +48,20 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, service_workers="block")
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.route("**/*hyperliquid*/**", lambda r: r.abort())
+    feed = {"end": now}                            # Hyperliquid وهمي: نفس الأسعار، ويتقدم الوقت بعد «الرجوع»
+
+    def hl(route):
+        req = route.request.post_data_json["req"]
+        step = {"3m": 180, "5m": 300}[req["interval"]]
+        t = int(req["startTime"] / 1000) // step * step
+        rows = []
+        while t <= feed["end"]:
+            rows.append({"t": t * 1000, "o": "7340", "h": "7345", "l": "7336", "c": "7342", "v": "1"})
+            t += step
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(rows),
+                      headers={"access-control-allow-origin": "*"})
+    page.route_web_socket("**/*hyperliquid*/**", lambda ws: None)
+    page.route("**/*hyperliquid*/info", hl)
     page.route("**/*workers.dev/**", lambda r: r.abort())
     page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html")
     page.wait_for_timeout(4000)
@@ -65,7 +78,7 @@ with sync_playwright() as p:
         fail(f"level chips missing: {chips}")
     page.evaluate("t => window.dispatchEvent(new CustomEvent('live5', {detail: {time: t, open: 7342, high: 7349, low: 7338, close: 7348}}))", now + 300)
     page.wait_for_timeout(1500)
-    if page.evaluate(state)["bars"] != 201 or "لحظي" not in page.inner_text("#gmLive"):
+    if page.evaluate(state)["bars"] < 201 or "لحظي" not in page.inner_text("#gmLive"):
         fail("live update did not reach the gamma chart")
     box = page.locator("#gmChart").bounding_box()
     page.locator("#gmChart").scroll_into_view_if_needed()
@@ -76,10 +89,25 @@ with sync_playwright() as p:
     for tf in ("15m", "1h", "1d", "5m"):
         page.click(f"#gmTfs button[data-tf='{tf}']")
         page.wait_for_timeout(700)
-        if page.evaluate(state)["bars"] != 200:
+        if page.evaluate(state)["bars"] < 200:
             fail(f"timeframe {tf} did not load")
     for button in ("gmBars", "gmBars", "gmWalls", "gmWalls", "gmAll", "gmFit", "gmFull", "gmFull"):
         page.click("#" + button)
+    bars = "() => ({main: window.__dash.bars.map(b => b.time), gm: window.__gmap.bars.map(b => b.time)})"
+    feed["end"] = now + 3600
+    page.wait_for_timeout(3500)
+    page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(5000)
+    got = page.evaluate(bars)
+    for name, times in got.items():
+        if times[-1] != now + 3600 or any(b - a != 300 for a, b in zip(times, times[1:])):
+            fail(f"gap not filled on {name}: last {times[-1] - now}s, {len(times)} bars")
+    page.once("dialog", lambda d: d.accept(str(round(float(page.inner_text('#px').replace(',', '')) + 2, 2))))
+    if page.evaluate("() => window.__dash.want") == "hl":
+        page.click("#calBtn")
+        page.wait_for_timeout(3000)
+        if "معايرتك: +2" not in page.inner_text("#basis"):
+            fail("calibration not applied: " + page.inner_text("#basis"))
     if errors:
         fail("page errors: " + " | ".join(errors[:4]))
     print("gamma chart ok", a, box)

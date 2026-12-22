@@ -121,6 +121,8 @@
       if (!reset) S.bars.forEach(function (b) { if (!m[b.time] || S.liveAt) m[b.time] = b; });    // اللحظي له الأولوية على اللقطة
       S.bars = Object.keys(m).map(Number).sort(function (a, b) { return a - b; }).map(function (t) { return m[t]; });
       var range = !reset && S.chart.timeScale().getVisibleLogicalRange();
+      S.snapLast = d.bars.length ? d.bars[d.bars.length - 1][0] : 0;
+      if (window.__fill5) S.bars = L.fill(S.bars, S.tf, window.__fill5, S.snapLast);
       S.candle.setData(S.bars); drawWalls(); info(); legend();
       if (range) S.chart.timeScale().setVisibleLogicalRange(range); else initialView();
     }).catch(function () { /* تبقى آخر بيانات */ });
@@ -143,9 +145,19 @@
     var n = S.bars.length, b = L.merge(S.bars, S.tf, e.detail);
     if (!b) return;
     S.liveAt = Date.now();
-    S.candle.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+    if (b.time >= S.bars[S.bars.length - 1].time) S.candle.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
     if (S.bars.length !== n) drawWalls();
     info(); legend();
+  });
+
+  window.addEventListener("fill5", function (e) {          // تعبئة الفجوة بعد الرجوع للصفحة
+    if (!S.chart || !S.bars.length) return;
+    var n = S.bars.length, range = S.chart.timeScale().getVisibleLogicalRange(), atEnd = range && range.to >= n - 2;
+    S.bars = L.fill(S.bars, S.tf, e.detail, S.snapLast);
+    S.liveAt = Date.now();
+    S.candle.setData(S.bars); drawWalls(); info(); legend();
+    var add = S.bars.length - n;
+    if (range) S.chart.timeScale().setVisibleLogicalRange(atEnd ? { from: range.from + add, to: range.to + add } : range);
   });
 
   /* عدّاد الشمعة تحت آخر سعر + حالة البث */
