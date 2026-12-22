@@ -45,7 +45,7 @@
       <div class="tog" id="tog">
         <button data-k="levels" class="on">مستويات</button><button data-k="zones" class="on">مناطق</button>
         <button data-k="waves" class="on">موجات</button><button data-k="proj" class="on">إسقاط</button>
-        <button data-k="liq" class="on">سيولة</button><button data-k="keys" class="on">دعم/مقاومة</button><button data-k="ema" class="on">متوسطات</button>
+        <button data-k="keys" class="on">دعم/مقاومة</button><button data-k="ema" class="on">متوسطات</button>
       </div>
     </div>
     <div class="chartwrap">
@@ -79,16 +79,10 @@
       <h2>الجاما (GEX) <small id="gmAge" class="gmage"></small></h2>
       <div id="gmBody" class="gmbody">لا توجد جاما بعد. أرسل رسالة الجاما للبوت وتظهر هنا تلقائياً.</div>
     </section>
-    <section class="card">
-      <h2>السيولة — أعلى 3 كول و3 بوت</h2>
-      <div class="liq" id="liq"></div>
-      <small class="hint">اكتب السترايك وقيمته (مثال 230M أو 1.6B). تُحفظ على هذا الجهاز وتظهر خطوطاً على الشارت (زر «سيولة»).</small>
-    </section>
-    <section class="card">
-      <h2>مناطقي: دعم ومقاومة</h2>
-      <div class="zbtns"><button id="addSup" class="sup">＋ دعم (أخضر)</button><button id="addRes" class="res">＋ مقاومة (أحمر)</button></div>
-      <ul class="myz" id="myZones"></ul>
-      <small class="hint">تضيف المنطقة بكتابة السعرين، مثال 7200-7230. تُحفظ على هذا الجهاز.</small>
+    <section class="card" id="gmapCard">
+      <h2>خريطة الجاما <small id="mapSt" class="gmage"></small></h2>
+      <div class="gmap"><canvas id="gmap"></canvas></div>
+      <small class="hint" id="mapNote">C1 و P1 أقوى جدار، وطول الذيل بحجم الجاما.</small>
     </section>
     <section class="card">
       <h2>تنبيهات البوت</h2>
@@ -101,6 +95,7 @@
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="gamma.js"></script>
+<script src="gmap.js"></script>
 <script src="ladder.js"></script>
 </body>
 </html>

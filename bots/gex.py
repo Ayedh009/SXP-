@@ -316,6 +316,13 @@ def handle_user(text, now=None, live=None):
 PAGE_FILE = "state/gamma.json"
 
 
+def add_history(hist, body, keep=500):
+    """سجل الجدران مع الوقت، ترسم منه خريطة الجاما في اللوحة خطوطها المتدرجة."""
+    point = {"t": body["updated"], "cw": body["call_wall"], "pw": body["put_wall"],
+             "zg": body["zg"], "m": body["magnet"]}
+    return (list(hist) + [point])[-keep:]
+
+
 def publish(c, source="user"):
     """يكتب الجاما في state/gamma.json بالمستودع (GitHub API) ثم يشغل بناء اللوحة. يشتغل فقط داخل GitHub Actions
     (يحتاج GITHUB_TOKEN وGITHUB_REPOSITORY). يرجع True لو انكتب."""
@@ -331,10 +338,15 @@ def publish(c, source="user"):
             "top_c": [list(x) for x in c["top_c"]], "top_p": [list(x) for x in c["top_p"]],
             "read": c.get("read") or []}
     url = f"https://api.github.com/repos/{repo}/contents/{PAGE_FILE}"
-    sha = None
+    sha, old = None, {}
     r = requests.get(url, headers=head, params={"ref": ref}, timeout=20)
     if r.ok:
         sha = r.json().get("sha")
+        try:
+            old = json.loads(base64.b64decode(r.json().get("content") or ""))
+        except ValueError:
+            old = {}
+    body["history"] = add_history(old.get("history") or [], body)
     put = {"message": "gamma update", "branch": ref,
            "content": base64.b64encode(json.dumps(body, ensure_ascii=False).encode("utf-8")).decode()}
     if sha:

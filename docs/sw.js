@@ -1,6 +1,6 @@
 /* خدمة PWA: الهيكل من الكاش أولاً مع تحديث بالخلفية، والبيانات من الشبكة أولاً (وآخر نسخة عند انقطاع الاتصال). */
-var V = "spx-dash-v15";
-var SHELL = ["./", "index.html", "style.css", "app.js", "lib.js", "gamma.js", "ladder.js", "config.js", "manifest.webmanifest",
+var V = "spx-dash-v16";
+var SHELL = ["./", "index.html", "style.css", "app.js", "lib.js", "gamma.js", "gmap.js", "ladder.js", "config.js", "manifest.webmanifest",
   "vendor/lightweight-charts.standalone.production.js", "icons/icon-192.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(V).then(function (c) { return Promise.all(SHELL.map(function (u) { return c.add(u).catch(function () {}); })); })
