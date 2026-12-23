@@ -25,6 +25,7 @@ import flow
 import follow
 import gamma_feed
 import gex
+import help_text
 import sweep
 import liquidity
 import madaa
@@ -266,6 +267,9 @@ def handle(state, message):
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
     now = datetime.now(s.NY)
+    if help_text.is_command(text):
+        s.tg_send(help_text.TEXT, chat)
+        return
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
         return

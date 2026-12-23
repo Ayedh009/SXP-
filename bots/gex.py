@@ -747,7 +747,7 @@ def wall_alerts(state, ns, c=None):
             if state.get("trade") and state["trade"]["wall"] == k:      # توّها إشارة على نفس الجدار
                 continue
             watch = "كنس ورجوع = إشارة بوت" if wall_side == "CALL" else "كنس ورجوع = إشارة كول"
-            out.append(f"⚠️ السعر قرب من {name} {k:,.0f}\n"
+            out.append(f"⚠️ تنبيه قاما: السعر قرب من {name} {k:,.0f}\n"
                        f"السعر {price:,.1f} | باقي {abs(k - price):.1f} نقطة\n"
                        f"انتظر إغلاق شمعة 5د: {watch}\n⚡ {regime}")
     return out
