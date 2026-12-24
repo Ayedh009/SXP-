@@ -35,6 +35,12 @@ jobs:
       - run: pip install -r requirements.txt
       - uses: actions/cache/restore@v4
         with:
+          path: bigopt_chat.json
+          key: bigoptchat-${{ github.run_id }}
+          restore-keys: bigoptchat-
+
+      - uses: actions/cache/restore@v4
+        with:
           path: night_state.json
           key: night-state-${{ github.run_id }}
           restore-keys: night-state-
@@ -76,6 +82,12 @@ jobs:
           TRADES_CHAT_ID: ${{ secrets.TRADES_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           TEST_MINUTES: ${{ github.event.inputs.test_minutes }}
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('bigopt_chat.json') != ''
+        with:
+          path: bigopt_chat.json
+          key: bigoptchat-${{ github.run_id }}
+
       - uses: actions/cache/save@v4
         if: always() && hashFiles('night_state.json') != ''
         with:

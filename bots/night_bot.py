@@ -28,6 +28,7 @@ import gex
 import help_text
 import opening
 import orderflow
+import bigopt
 import sweep
 import liquidity
 import madaa
@@ -266,6 +267,10 @@ def save(state):
 def handle(state, message):
     chat = str(message.get("chat", {}).get("id", ""))
     text = (message.get("text") or "").strip()
+    new_group = bigopt.register(message, s.TG_CHATS)
+    if new_group:
+        s.tg_send("✅ رسايل العقود الكبيرة بتوصل هنا فقط.", new_group)
+        return
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
     now = datetime.now(s.NY)

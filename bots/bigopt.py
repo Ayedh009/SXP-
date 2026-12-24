@@ -4,6 +4,7 @@
 «غالباً شراء» = آخر سعر أعلى من منتصف العرض والطلب (تقدير). السجل: stats/bigopt/<يوم>.csv
 """
 import csv
+import json
 import os
 import re
 import threading
@@ -21,6 +22,29 @@ MIN_CONTRACTS = 500
 TOP = 3                     # أكبر 3 لكل مجموعة كل ربع ساعة
 EVERY = 15 * 60
 FOLDER = "stats/bigopt"
+CHAT_FILE = "bigopt_chat.json"          # قروب العقود (خارج git لأن المستودع عام)
+REGISTER = ("/options", "هنا العقود")
+
+
+def group():
+    try:
+        with open(CHAT_FILE, encoding="utf-8") as fh:
+            return json.load(fh).get("chat")
+    except (OSError, ValueError):
+        return None
+
+
+def register(message, owners):
+    """/options داخل قروب من صاحب البوت: يحوّل رسايل العقود له. يرجع رقم القروب أو None."""
+    text = " ".join((message.get("text") or "").split())
+    chat = message.get("chat", {})
+    if text.split("@")[0] not in REGISTER or chat.get("type") not in ("group", "supergroup"):
+        return None
+    if str(message.get("from", {}).get("id", "")) not in owners:
+        return None
+    with open(CHAT_FILE, "w", encoding="utf-8") as fh:
+        json.dump({"chat": str(chat["id"])}, fh)
+    return str(chat["id"])
 
 
 def num(v):
@@ -129,7 +153,7 @@ def run(send):
             spx, stocks = scan(state, now)
             record(spx[:20] + stocks[:20], now)
             if spx or stocks:
-                send(message(spx, stocks, now))
+                send(message(spx, stocks, now), group())     # القروب لو مسجل، وإلا الافتراضي
             time.sleep(EVERY)
         else:
             time.sleep(60)

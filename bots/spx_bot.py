@@ -2226,6 +2226,10 @@ class Bot:
                     m = u.get("message") or {}
                     chat = str(m.get("chat", {}).get("id", ""))
                     text = (m.get("text") or "").strip().lower()
+                    new_group = bigopt.register(m, TG_CHATS)
+                    if new_group:
+                        tg_send("✅ رسايل العقود الكبيرة بتوصل هنا فقط.", new_group)
+                        continue
                     if chat not in TG_CHATS:
                         continue
                     asking = chat

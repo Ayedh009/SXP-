@@ -42,6 +42,12 @@ jobs:
 
       - uses: actions/cache/restore@v4
         with:
+          path: bigopt_chat.json
+          key: bigoptchat-${{ github.run_id }}
+          restore-keys: bigoptchat-
+
+      - uses: actions/cache/restore@v4
+        with:
           path: state.json
           key: spx-state-${{ github.run_id }}
           restore-keys: spx-state-
@@ -92,6 +98,12 @@ jobs:
           CI_WINDOWS: "1"
           TEST_MINUTES: ${{ github.event.inputs.test_minutes }}
         run: python bots/spx_bot.py
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('bigopt_chat.json') != ''
+        with:
+          path: bigopt_chat.json
+          key: bigoptchat-${{ github.run_id }}
 
       - uses: actions/cache/save@v4
         if: always() && hashFiles('state.json') != ''

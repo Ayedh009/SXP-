@@ -1,6 +1,8 @@
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bots"))
@@ -24,6 +26,14 @@ class BigOptTest(unittest.TestCase):
         self.assertEqual([(x["strike"], x["added"], x["right"], x["exp"]) for x in spx],
                          [(7400, 700, "كول", "2026-12-24")])
         self.assertIn("700 عقد × 10.00 = 700 ألف$", b.message(spx, stocks, now))
+
+    def test_group_registration_only_by_owner(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(b, "CHAT_FILE", os.path.join(d, "c.json")):
+            msg = {"text": "/options@spx_bot", "chat": {"id": -100, "type": "supergroup"}, "from": {"id": 5}}
+            self.assertIsNone(b.register(msg, ["9"]))
+            self.assertIsNone(b.group())
+            self.assertEqual(b.register(msg, ["5"]), "-100")
+            self.assertEqual(b.group(), "-100")
 
 
 if __name__ == "__main__":
