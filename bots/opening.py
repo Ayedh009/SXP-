@@ -67,6 +67,10 @@ def fetch(symbol, interval, rng, prepost=False):
 def load_market(rng="60d"):
     m = {"es": fetch("ES=F", "5m", rng), "spx": fetch("^GSPC", "5m", rng),
          "daily": fetch("^GSPC", "1d", "6mo"), "hourly": fetch("ES=F", "60m", "6mo"), "stocks": {}}
+    try:
+        m["spy"] = fetch("SPY", "5m", rng, prepost=True)    # بديل لو انقطعت شموع ES
+    except RuntimeError as e:
+        print(e)
     for s in STOCKS:
         try:
             m["stocks"][s] = fetch(s, "5m", rng, prepost=True)
@@ -149,9 +153,6 @@ def collect(m, day, gamma=None, news=None, why=None):
     if not cash or not es:
         why.append(f"ما وصلت شموع (SPX {len(cash)} | ES {len(es)})")
         return None
-    if cut - es[-1].t > timedelta(minutes=45):
-        why.append(f"بيانات ES قديمة، آخر شمعة {es[-1].t:%m-%d %H:%M}")
-        return None
     last_day = cash[-1].t.date()
     prev = [c for c in cash if c.t.date() == last_day]
     by_t = {c.t: c.c for c in prev}
@@ -160,6 +161,19 @@ def collect(m, day, gamma=None, news=None, why=None):
         why.append("ما تطابقت شموع ES مع SPX لحساب الفرق")
         return None
     basis = diffs[len(diffs) // 2]
+    morning = sum(1 for c in es if c.t.date() == day and c.t.time() >= dtime(4, 0))
+    source = "ES"
+    if morning < 12 or cut - es[-1].t > timedelta(minutes=45):
+        # ياهو أحياناً ما يعطي شموع ES لليل (صار 24 ديسمبر)، فنستخدم SPY محولاً لمقياس SPX
+        spy = [c for c in m.get("spy", []) if c.t + timedelta(minutes=5) <= cut]
+        ratios = sorted(by_t[c.t] / c.c for c in spy if c.t in by_t)
+        if not ratios or cut - spy[-1].t > timedelta(minutes=45):
+            why.append(f"بيانات ES ناقصة (آخر شمعة {es[-1].t:%m-%d %H:%M}) و SPY ما يغني عنها")
+            return None
+        k = ratios[len(ratios) // 2]
+        es = [N(t=c.t, o=c.o * k + basis, h=c.h * k + basis, l=c.l * k + basis, c=c.c * k + basis, v=c.v)
+              for c in spy]
+        source = "SPY"
 
     def shift(c):
         return N(t=c.t, o=c.o - basis, h=c.h - basis, l=c.l - basis, c=c.c - basis, v=c.v)
@@ -176,7 +190,10 @@ def collect(m, day, gamma=None, news=None, why=None):
         return None
     price = pre[-1].c
     vol = sum(c.v for c in globex)
-    vwap = sum((c.h + c.l + c.c) / 3 * c.v for c in globex) / vol if vol else price
+    if vol:
+        vwap = sum((c.h + c.l + c.c) / 3 * c.v for c in globex) / vol
+    else:       # SPY خارج الدوام بدون أحجام: متوسط السعر
+        vwap = sum((c.h + c.l + c.c) / 3 for c in globex) / len(globex) if globex else price
     h1, h4 = hourly[-160:], four_hours(hourly)[-80:]
     a1, ad = atr(h1), atr(daily)
     moves = {}
@@ -185,7 +202,7 @@ def collect(m, day, gamma=None, news=None, why=None):
         today = [c for c in cs if c.t.date() == day and c.t + timedelta(minutes=5) <= cut]
         if before and today:
             moves[name] = round((today[-1].c / before[-1].c - 1) * 100, 2)
-    return {"day": day.isoformat(), "basis": round(basis, 2), "price": round(price, 2), "prev_close": round(prev[-1].c, 2),
+    return {"source": source, "day": day.isoformat(), "basis": round(basis, 2), "price": round(price, 2), "prev_close": round(prev[-1].c, 2),
             "prev_high": round(max(c.h for c in prev), 2), "prev_low": round(min(c.l for c in prev), 2),
             "pm_high": round(max(c.h for c in pre), 2), "pm_low": round(min(c.l for c in pre), 2),
             "vwap": round(vwap, 2), "atr_h1": round(a1, 2), "atr_h4": round(atr(h4), 2), "atr_d": round(ad, 2),
@@ -582,6 +599,8 @@ def tick(now, token, chats):
             return
         card = decide(d)
         card["no_news"] = no_news
+        if d["source"] == "SPY":
+            card["why"] += " (أسعار ما قبل الافتتاح من SPY)"
         if send(card, token, chats):
             state["card"] = card
             save_state(state)
@@ -625,6 +644,8 @@ def diagnose():
     if not d:
         return
     card = dict(decide(d), no_news=no_news)
+    if d["source"] == "SPY":
+        card["why"] += " (أسعار ما قبل الافتتاح من SPY)"
     card["why"] = "⏰ متأخرة، للاطلاع فقط والسوق مقفل. " + card["why"]
     print(caption(card), flush=True)
     print("sent", send(card, token, chats), flush=True)
