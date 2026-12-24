@@ -140,18 +140,24 @@ def rth(c):
     return dtime(9, 30) <= c.t.time() < dtime(16, 0)
 
 
-def collect(m, day, gamma=None, news=None):
-    """لقطة الساعة 9:20 ليوم معين. ما تستخدم أي شمعة تقفل بعد 9:20. يرجع None لو البيانات ناقصة."""
+def collect(m, day, gamma=None, news=None, why=None):
+    """لقطة الساعة 9:20 ليوم معين. ما تستخدم أي شمعة تقفل بعد 9:20. يرجع None لو البيانات ناقصة، ويكتب السبب في why."""
+    why = [] if why is None else why
     cut = datetime.combine(day, SEND_FROM, NY)
     cash = [c for c in m["spx"] if c.t.date() < day and rth(c)]
     es = [c for c in m["es"] if c.t + timedelta(minutes=5) <= cut]
-    if not cash or not es or cut - es[-1].t > timedelta(minutes=45):
+    if not cash or not es:
+        why.append(f"ما وصلت شموع (SPX {len(cash)} | ES {len(es)})")
+        return None
+    if cut - es[-1].t > timedelta(minutes=45):
+        why.append(f"بيانات ES قديمة، آخر شمعة {es[-1].t:%m-%d %H:%M}")
         return None
     last_day = cash[-1].t.date()
     prev = [c for c in cash if c.t.date() == last_day]
     by_t = {c.t: c.c for c in prev}
     diffs = sorted(c.c - by_t[c.t] for c in es if c.t in by_t)[-78:]
     if not diffs:
+        why.append("ما تطابقت شموع ES مع SPX لحساب الفرق")
         return None
     basis = diffs[len(diffs) // 2]
 
@@ -166,6 +172,7 @@ def collect(m, day, gamma=None, news=None):
     hourly = [shift(c) for c in m["hourly"] if c.t + timedelta(hours=1) <= cut]
     daily = [c for c in m["daily"] if c.t.date() < day]
     if len(pre) < 12 or len(hourly) < 40 or len(daily) < 15:
+        why.append(f"بيانات ناقصة (قبل الافتتاح {len(pre)}/12 | ساعة {len(hourly)}/40 | يومي {len(daily)}/15)")
         return None
     price = pre[-1].c
     vol = sum(c.v for c in globex)
@@ -486,6 +493,8 @@ def send(card, token, chats, test=False):
                     r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                                       data={"chat_id": chat, "text": text}, timeout=20)
                 ok = ok or r.ok
+                if not r.ok:
+                    print("opening send:", r.status_code, r.text[:200], flush=True)
             except Exception as e:
                 print("opening send:", type(e).__name__)
     return ok
@@ -559,8 +568,17 @@ def tick(now, token, chats):
     card = state.get("card")
     if SEND_FROM <= now.time() < SEND_TO and (not card or card["day"] != today):
         gamma, news, no_news = live_extras(now.date())
-        d = collect(load_market("5d"), now.date(), gamma, news)
+        why = []
+        d = collect(load_market("5d"), now.date(), gamma, news, why)
         if not d:
+            print("opening:", "; ".join(why), flush=True)
+            if now.time() >= dtime(9, 25) and state.get("warned") != today:
+                for chat in chats:
+                    requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                                  data={"chat_id": chat, "text": "⚠️ سيناريو الافتتاح ما انبنى اليوم: " + "; ".join(why)},
+                                  timeout=20)
+                state["warned"] = today
+                save_state(state)
             return
         card = decide(d)
         card["no_news"] = no_news
@@ -595,7 +613,26 @@ def answer():
             f"السجل الحي: {s['trades']} صفقة، {s['wins']} رابحة، {s['points']:+} نقطة")
 
 
+def diagnose():
+    """يعيد بناء بطاقة اليوم كأنها 9:20، ويرسلها معلّمة إنها متأخرة."""
+    today = datetime.now(NY).date()
+    gamma, news, no_news = live_extras(today)
+    why = []
+    d = collect(load_market("5d"), today, gamma, news, why)
+    print("diag:", "; ".join(why) or "ok", flush=True)
+    token = os.environ["TELEGRAM_TOKEN"]
+    chats = [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
+    if not d:
+        return
+    card = dict(decide(d), no_news=no_news)
+    card["why"] = "⏰ متأخرة، للاطلاع فقط والسوق مقفل. " + card["why"]
+    print(caption(card), flush=True)
+    print("sent", send(card, token, chats), flush=True)
+
+
 def main(argv):
+    if "diag" in argv:
+        return diagnose()
     now = datetime.now(NY)
     today = now.date() + timedelta(days=1) if now.time() >= dtime(16, 0) else now.date()
     result = backtest(load_market("60d"), today)

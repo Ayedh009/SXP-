@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       send_test:
-        description: "اكتب 1 لإرسال صورة تجربة على تلقرام"
+        description: "1 لإرسال صورة تجربة، أو diag لفحص بطاقة اليوم"
         required: false
         default: ""
 
@@ -30,7 +30,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python bots/opening.py backtest ${{ github.event.inputs.send_test == '1' && '--send-test' || '' }}
+        run: python bots/opening.py ${{ github.event.inputs.send_test == 'diag' && 'diag' || 'backtest' }} ${{ github.event.inputs.send_test == '1' && '--send-test' || '' }}
       - uses: actions/upload-artifact@v4
         if: hashFiles('opening_test.png') != ''
         with:
