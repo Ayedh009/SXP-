@@ -188,3 +188,11 @@ body.chartonly .hero{display:none}
 .trrow span{flex:1}.trrow span small{display:block;color:var(--mute);font-size:11px}.trrow b{direction:ltr}.trrow i{font-style:normal;width:22px;text-align:center}
 .trrow.hit{border-color:var(--green)}.trrow.bad{border-color:var(--red)}
 .trres{margin-top:8px;font-weight:700}
+
+/* عقل كلاود */
+.brhead{font-weight:700;font-size:1.05rem;padding:10px 12px;border-radius:10px;border:1px solid #334155;margin-bottom:8px}
+.brhead.watch{border-color:#f59e0b;background:rgba(245,158,11,.14)}
+.brhead.call{border-color:#22c55e;background:rgba(34,197,94,.14)}
+.brhead.put{border-color:#ef4444;background:rgba(239,68,68,.14)}
+#brBody p{margin:4px 0;line-height:1.7}
+.brrules{margin-top:8px;font-size:.78rem;opacity:.7;line-height:1.8}

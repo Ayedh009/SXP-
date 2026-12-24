@@ -86,6 +86,9 @@ with sync_playwright() as p:
     page.wait_for_timeout(1500)
     if page.evaluate(state)["bars"] < 201 or "لحظي" not in page.inner_text("#gmLive"):
         fail("live update did not reach the gamma chart")
+    brain = page.inner_text("#brainCard")
+    if "عقل كلاود" not in brain or "قواعدي" not in brain:
+        fail("brain card wrong: " + brain)
     card = page.inner_text("#tradeCard")                       # الشمعة الحية (قاع 7338) وصلت الهدف الأول
     if "PUT" not in card or card.count("✅") != 1 or "الوقف" not in card:
         fail("trade card wrong: " + card)
