@@ -88,6 +88,7 @@ CLOSE_MIN = {"close30": 30, "close20": 20, "close15": 15, "close10": 10}
 # أقل من هذا الحد = "لا ميل واضح" بدون توصية
 CLOSE_THR = {30: 0.25, 20: 0.20, 15: 0.17, 10: 0.14}
 CLOSE_SHORT = (20, 10)     # هذه التنبيهات تُرسل بصيغة مختصرة
+CANDLE_ALERTS = False      # رسالة «باقي دقيقتين على إغلاق» موقوفة بطلب المستخدم
 STRIKE_STEP = 5            # فارق الاسترايك في عقود SPX
 
 # ── وقف وأهداف صفقات OB/FVG (مثل RB: هدفان 1R و2R) ──
@@ -2021,6 +2022,9 @@ class Bot:
             self.alert_error("سيناريو الافتتاح", e)
         if now.weekday() >= 5 or not (OPEN <= now.time() <= END_WINDOW):
             return
+        day = now.date().isoformat()
+        if day in sweep.HOLIDAYS or (day in sweep.HALF_DAYS and now.time() >= dtime(13, 0)):
+            return                 # السوق مقفل: لا تنبيهات على بيانات قديمة
         with self.lock:
             ns = self.snapshot()
             if ns is None:       # عطلة أو لا بيانات
@@ -2028,7 +2032,8 @@ class Bot:
             gamma_feed.LIVE = ns.price
             try:
                 self.check_alerts(ns)
-                self.check_candle_close(ns)
+                if CANDLE_ALERTS:
+                    self.check_candle_close(ns)
             finally:
                 self.flush()
             try:       # متابعة العقود وقراءة السيولة ما توقف باقي البوت لو تعطلت
