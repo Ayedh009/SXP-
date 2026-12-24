@@ -27,6 +27,7 @@ import gamma_feed
 import gex
 import help_text
 import opening
+import orderflow
 import sweep
 import liquidity
 import madaa
@@ -389,6 +390,7 @@ def main():
     if test:
         s.tg_send("✅ بوت الليل يعمل الآن. أرسل: تحليل")
     gamma_feed.start()                          # الجاما من القناة العامة
+    orderflow.start("night", s.tg_send)         # تجربة: تسجيل الأوردرفلو والصفقات الكبيرة
     while datetime.now(s.NY) < until and (test or in_window(datetime.now(s.NY))):
         try:
             r = requests.get(f"https://api.telegram.org/bot{s.TG_TOKEN}/getUpdates",

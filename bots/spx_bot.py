@@ -52,6 +52,7 @@ import zones
 import gamma_feed
 import help_text
 import opening
+import orderflow
 import gex
 import sweep
 import hero
@@ -2352,6 +2353,7 @@ def main():
     threading.Thread(target=bot.commands, daemon=True).start()
     tg_send("✅ البوت يعمل الآن. أرسل /report للحصول على تقرير فوري.")
     gamma_feed.start()                  # الجاما من القناة العامة
+    orderflow.start("day", tg_send)     # تجربة: تسجيل الأوردرفلو والصفقات الكبيرة
     bot.run(until)
 
 
