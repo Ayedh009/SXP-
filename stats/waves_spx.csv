@@ -1,0 +1,2 @@
+key,symbol,frame,kind,side,quality,trigger,entry,stop,target,exit,reason,bars,R,pts,mirror_R,month
+SPX|15|W3|2026-12-23T12:30:00-05:00,SPX,15,W3,CALL,1,2026-12-23T12:30:00-05:00,7349.26,7309.91,7390.7,7378.14,نهاية اليوم,14,0.734,28.88,-0.734,2026-12
