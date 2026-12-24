@@ -1,4 +1,4 @@
-"""صفقات الأوبشن الكبيرة (500 عقد وأكثر) لـ SPX والشركات، من CBOE المجاني المتأخر حوالي 15 دقيقة.
+"""صفقات الأوبشن الكبيرة (500 عقد وأكثر) لـ SPX والشركات، من ياهو المجاني (ممكن يتأخر لين 15 دقيقة). أقرب 3 تواريخ انتهاء.
 
 كل 15 دقيقة نقارن حجم كل عقد بالقراءة اللي قبلها. الزيادة ممكن تكون صفقة وحدة أو صفقات مجمعة.
 «غالباً شراء» = آخر سعر أعلى من منتصف العرض والطلب (تقدير). السجل: stats/bigopt/<يوم>.csv
@@ -11,13 +11,10 @@ import time
 from datetime import datetime, timedelta, time as dtime
 from zoneinfo import ZoneInfo
 
-import requests
-
-import gex
 import sweep
 
 NY = ZoneInfo("America/New_York")
-URL = "https://cdn.cboe.com/api/global/delayed_quotes/options/{}.json"
+EXPIRIES = 3
 STOCKS = ("NVDA", "AAPL", "MSFT", "TSLA", "AMD", "AMZN", "META", "GOOGL")
 OPT = re.compile(r"^([A-Z]+)(\d{6})([CP])(\d{8})$")
 MIN_CONTRACTS = 500
@@ -28,15 +25,27 @@ FOLDER = "stats/bigopt"
 
 def num(v):
     try:
-        return float(v)
+        x = float(v)
+        return x if x == x else 0.0          # NaN
     except (TypeError, ValueError):
         return 0.0
 
 
-def chain(symbol):
-    r = requests.get(URL.format(symbol), headers=gex.UA, timeout=40)
-    r.raise_for_status()
-    return r.json()["data"]["options"]
+def chain(symbol, today=None):
+    """أقرب 3 تواريخ انتهاء من ياهو."""
+    import yfinance
+    t = yfinance.Ticker("^SPX" if symbol == "_SPX" else symbol)
+    today = (today or datetime.now(NY).date()).isoformat()
+    rows = []
+    for exp in [e for e in t.options if e >= today][:EXPIRIES]:
+        c = t.option_chain(exp)
+        for frame in (c.calls, c.puts):
+            for r in frame.to_dict("records"):
+                rows.append({"option": r.get("contractSymbol"), "volume": r.get("volume"),
+                             "last_trade_price": r.get("lastPrice"), "bid": r.get("bid"), "ask": r.get("ask")})
+    if not rows:
+        raise ValueError("سلسلة فارغة")
+    return rows
 
 
 def volumes(rows):
@@ -72,7 +81,7 @@ def message(spx, stocks, now):
             lines.append(f"\n{title}")
             lines += [f"{'🟢' if x['right'] == 'كول' else '🔴'} {x['symbol']} {x['strike']:g} {x['right']} | انتهاء {x['exp']}\n"
                       f"   {x['added']:,} عقد × {x['price']:,.2f} = {money(x['value'])}" for x in items]
-    lines.append("\n⚠️ متأخر ~15 دقيقة، وغالباً شراء (تقديري)، وقد تكون صفقات مجمعة")
+    lines.append("\n⚠️ ممكن متأخر لين 15 دقيقة، وغالباً شراء (تقديري)، وقد تكون صفقات مجمعة")
     return "\n".join(lines)
 
 
@@ -133,5 +142,6 @@ def start(send):
 if __name__ == "__main__":          # فحص: أكبر العقود من قراءة وحدة، بدون إرسال
     for symbol in ("_SPX", "NVDA"):
         rows = chain(symbol)
-        print(symbol, len(rows), {k: rows[0].get(k) for k in ("option", "volume", "last_trade_price", "bid", "ask")})
+        busy = sorted(rows, key=lambda o: -num(o["volume"]))[:2]
+        print(symbol, len(rows), busy)
         print(message(big(symbol, rows, {}), [], datetime.now(NY)))
