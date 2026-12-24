@@ -178,7 +178,7 @@ def collect(m, day, gamma=None, news=None):
         today = [c for c in cs if c.t.date() == day and c.t + timedelta(minutes=5) <= cut]
         if before and today:
             moves[name] = round((today[-1].c / before[-1].c - 1) * 100, 2)
-    return {"day": day.isoformat(), "price": round(price, 2), "prev_close": round(prev[-1].c, 2),
+    return {"day": day.isoformat(), "basis": round(basis, 2), "price": round(price, 2), "prev_close": round(prev[-1].c, 2),
             "prev_high": round(max(c.h for c in prev), 2), "prev_low": round(min(c.l for c in prev), 2),
             "pm_high": round(max(c.h for c in pre), 2), "pm_low": round(min(c.l for c in pre), 2),
             "vwap": round(vwap, 2), "atr_h1": round(a1, 2), "atr_h4": round(atr(h4), 2), "atr_d": round(ad, 2),
@@ -228,7 +228,7 @@ def decide(d):
     up = sum(v > 0 for v in d["stocks"].values())
     down = sum(v < 0 for v in d["stocks"].values())
     g = d.get("gamma") or {}
-    out = dict(day=d["day"], price=price, gap=round(gap, 2), gap_pct=round(abs(gap) / ad * 100) if ad else 0,
+    out = dict(day=d["day"], price=price, basis=d.get("basis", 0), gap=round(gap, 2), gap_pct=round(abs(gap) / ad * 100) if ad else 0,
                up=up, down=down, bos=d["bos"], vwap=d["vwap"], news=d["news"],
                gamma=("فوق Zero Gamma" if price >= g["zg"] else "تحت Zero Gamma") if g.get("zg") else "غير متاحة",
                scenario="none", side=None, why="", level=None)
@@ -274,8 +274,10 @@ def decide(d):
 
 
 # ───────────────────────── التقييم ─────────────────────────
-def window(spx, day):
-    return [c for c in spx if c.t.date() == day and dtime(9, 30) <= c.t.time() < EXIT_AT]
+def window(es, day, basis=0.0):
+    """شموع 9:30–9:45 من العقود الآجلة محولة لسعر SPX. شمعة SPX الأولى تفتح على إغلاق أمس فما تصلح."""
+    return [N(t=c.t, o=c.o - basis, h=c.h - basis, l=c.l - basis, c=c.c - basis, v=c.v)
+            for c in es if c.t.date() == day and dtime(9, 30) <= c.t.time() < EXIT_AT]
 
 
 def evaluate(card, bars):
@@ -372,7 +374,7 @@ def backtest(m, today):
         if not d:
             continue
         card = decide(d)
-        res = evaluate(card, window(m["spx"], day))
+        res = evaluate(card, window(m["es"], day, d["basis"]))
         if res:
             rows.append({"day": day.isoformat(), "card": card, "result": res})
     base = [(1 if r["card"]["gap"] > 0 else -1) * r["result"]["move"] for r in rows]
@@ -384,7 +386,7 @@ def backtest(m, today):
 
 def report(r):
     lines = ["# اختبار سيناريو الافتتاح", "",
-             "بدون جاما وأخبار (ما لها سجل قديم). النتائج بنقاط SPX مو سعر العقد، والوقف على إغلاق 5د.", ""]
+             "بدون جاما وأخبار (ما لها سجل قديم). القياس على ES محول لنقاط SPX (مو سعر العقد)، والوقف على إغلاق 5د.", ""]
     for key, name in (("two_weeks", "آخر أسبوعين"), ("month", "آخر شهر"), ("all", "كل البيانات")):
         s = r[key]
         lines += [f"## {name}", f"- أيام: {s['days']} | صفقات: {s['trades']} | رابحة: {s['wins']}",
@@ -568,7 +570,7 @@ def tick(now, token, chats):
             publish(state)
     elif (card and card["day"] == today and now.time() >= dtime(9, 50)
           and not any(r["day"] == today for r in state["rows"])):
-        res = evaluate(card, window(fetch("^GSPC", "5m", "1d"), now.date()))
+        res = evaluate(card, window(fetch("ES=F", "5m", "1d"), now.date(), card.get("basis", 0)))
         if not res:
             return
         state["rows"] = (state["rows"] + [{"day": today, "card": card, "result": res}])[-60:]
