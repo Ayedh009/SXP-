@@ -1,0 +1,12 @@
+name: Yahoo Probe
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/yahoo_probe.py]
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests tzdata >/dev/null && python tools/yahoo_probe.py
