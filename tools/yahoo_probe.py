@@ -32,3 +32,24 @@ for sym in ("ES=F", "ESH27.CME"):
     probe("1d", sym, interval="5m", range="1d", includePrePost="false")
     probe("1m", sym, interval="1m", range="1d", includePrePost="true")
 probe("60m", "ES=F", interval="60m", range="1mo")
+
+
+def days(sym, **params):
+    r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", params=params,
+                     headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+    res = r.json()["chart"]["result"][0]
+    close = res["indicators"]["quote"][0]["close"]
+    out = {}
+    for t, c in zip(res["timestamp"], close):
+        d = datetime.fromtimestamp(t, NY)
+        if c is not None and d.hour * 60 + d.minute < 570 and d.hour >= 4:
+            out[d.strftime("%m-%d")] = out.get(d.strftime("%m-%d"), 0) + 1
+    print("premarket-bars", sym, out, flush=True)
+
+
+days("ES=F", interval="5m", range="1mo")
+days("SPY", interval="5m", range="5d", includePrePost="true")
+r = requests.post("https://api.hyperliquid.xyz/info", timeout=25, json={"type": "candleSnapshot", "req": {
+    "coin": "xyz:SP500", "interval": "5m", "startTime": (now - 36 * 3600) * 1000, "endTime": now * 1000}})
+j = r.json()
+print("hl", r.status_code, len(j), j[0] if j else None, j[-1] if j else None, flush=True)
