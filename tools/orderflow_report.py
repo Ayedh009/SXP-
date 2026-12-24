@@ -48,7 +48,7 @@ def main():
     big = [(float(r["t"]), 1 if r["side"] == "B" else -1, float(r["last"])) for r in load(True)]
     huge = [(float(r["t"]), 1 if r["side"] == "B" else -1, float(r["last"])) for r in load(True) if float(r["usd"]) >= 1e6]
     print(f"دقايق مسجلة: {len(rows)} | صفقات كبيرة: {len(big)} (فوق مليون: {len(huge)})")
-    for name, ev in (("أقوى 10% دلتا", strong), ("صفقات ربع مليون+", big), ("صفقات مليون+", huge)):
+    for name, ev in (("أقوى 10% دلتا", strong), ("صفقات 100 ألف+", big), ("صفقات مليون+", huge)):
         for ahead in (5, 15, 30):
             n, right, avg = score(ev, minutes, ahead)
             print(f"{name} بعد {ahead}د: {n} حالة | اتجاه صح {right}% | متوسط {avg:+} نقطة")

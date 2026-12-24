@@ -2,7 +2,7 @@
 
 تجربة: ما تدخل في أي إشارة أو قرار. السجل:
   stats/orderflow/<يوم>_<النظام>.csv        سطر لكل دقيقة: السعر، الشراء، البيع، الدلتا، أكبر جدارين
-  stats/orderflow/<يوم>_<النظام>_big.csv    الصفقات من ربع مليون دولار وفوق
+  stats/orderflow/<يوم>_<النظام>_big.csv    الصفقات من 100 ألف دولار وفوق
 التقرير بعد أسبوعين: python tools/orderflow_report.py
 """
 import csv
@@ -17,7 +17,7 @@ NY = ZoneInfo("America/New_York")
 URL = "wss://api.hyperliquid.xyz/ws"
 COIN = "xyz:SP500"
 FOLDER = "stats/orderflow"
-RECORD_USD = 250_000        # تنسجل
+RECORD_USD = 100_000        # تنسجل
 ALERT_USD = 1_000_000       # ترسل لك
 COOLDOWN = 300              # رسالة وحدة لكل اتجاه كل 5 دقايق
 MAX_LAG = 30                # صفقة أقدم من كذا ما ترسل
