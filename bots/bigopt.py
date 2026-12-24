@@ -1,0 +1,136 @@
+"""صفقات الأوبشن الكبيرة (500 عقد وأكثر) لـ SPX والشركات، من CBOE المجاني المتأخر حوالي 15 دقيقة.
+
+كل 15 دقيقة نقارن حجم كل عقد بالقراءة اللي قبلها. الزيادة ممكن تكون صفقة وحدة أو صفقات مجمعة.
+«غالباً شراء» = آخر سعر أعلى من منتصف العرض والطلب (تقدير). السجل: stats/bigopt/<يوم>.csv
+"""
+import csv
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta, time as dtime
+from zoneinfo import ZoneInfo
+
+import requests
+
+import sweep
+
+NY = ZoneInfo("America/New_York")
+URL = "https://cdn.cboe.com/api/global/delayed_quotes/options/{}.json"
+STOCKS = ("NVDA", "AAPL", "MSFT", "TSLA", "AMD", "AMZN", "META", "GOOGL")
+OPT = re.compile(r"^([A-Z]+)(\d{6})([CP])(\d{8})$")
+MIN_CONTRACTS = 500
+TOP = 3                     # أكبر 3 لكل مجموعة كل ربع ساعة
+EVERY = 15 * 60
+FOLDER = "stats/bigopt"
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def chain(symbol):
+    r = requests.get(URL.format(symbol), headers={"User-Agent": "Mozilla/5.0"}, timeout=40)
+    r.raise_for_status()
+    return r.json()["data"]["options"]
+
+
+def volumes(rows):
+    return {o["option"]: num(o.get("volume")) for o in rows if o.get("option")}
+
+
+def big(symbol, rows, before):
+    """العقود اللي زاد حجمها 500 أو أكثر وآخر سعرها يميل للشراء، مرتبة بالقيمة."""
+    out = []
+    for o in rows:
+        m = OPT.match(str(o.get("option", "")))
+        if not m:
+            continue
+        added = num(o.get("volume")) - before.get(o["option"], 0.0)
+        price, bid, ask = num(o.get("last_trade_price")), num(o.get("bid")), num(o.get("ask"))
+        if added < MIN_CONTRACTS or price <= 0 or ask <= 0 or price <= (bid + ask) / 2:
+            continue
+        out.append({"symbol": "SPX" if symbol == "_SPX" else symbol,
+                    "exp": datetime.strptime(m.group(2), "%y%m%d").date().isoformat(),
+                    "right": "كول" if m.group(3) == "C" else "بوت", "strike": int(m.group(4)) / 1000,
+                    "added": int(added), "price": price, "value": added * price * 100})
+    return sorted(out, key=lambda x: -x["value"])
+
+
+def money(v):
+    return f"{v / 1e6:,.1f} مليون$" if v >= 1e6 else f"{v / 1e3:,.0f} ألف$"
+
+
+def message(spx, stocks, now):
+    lines = [f"🐋 أوبشن كبير (500+ عقد) — {now:%H:%M} نيويورك"]
+    for title, items in (("📈 SPX", spx[:TOP]), ("🏢 الشركات", stocks[:TOP])):
+        if items:
+            lines.append(f"\n{title}")
+            lines += [f"{'🟢' if x['right'] == 'كول' else '🔴'} {x['symbol']} {x['strike']:g} {x['right']} | انتهاء {x['exp']}\n"
+                      f"   {x['added']:,} عقد × {x['price']:,.2f} = {money(x['value'])}" for x in items]
+    lines.append("\n⚠️ متأخر ~15 دقيقة، وغالباً شراء (تقديري)، وقد تكون صفقات مجمعة")
+    return "\n".join(lines)
+
+
+def record(items, now, folder=FOLDER):
+    if not items:
+        return
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{now:%Y-%m-%d}.csv")
+    new = not os.path.exists(path)
+    with open(path, "a", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, ["time", "symbol", "exp", "right", "strike", "added", "price", "value"])
+        if new:
+            w.writeheader()
+        for x in items:
+            w.writerow({**x, "time": f"{now:%H:%M}", "value": round(x["value"])})
+
+
+def market_time(now):
+    """وقت وصول بيانات السوق (متأخرة ربع ساعة)."""
+    return (now.weekday() < 5 and now.date().isoformat() not in sweep.HOLIDAYS
+            and dtime(9, 45) <= now.time() <= dtime(16, 30))
+
+
+def scan(state, now, fetch=chain):
+    """قراءة وحدة. أول قراءة (أو بعد انقطاع) تأخذ الأساس فقط. يرجع (SPX، الشركات)."""
+    spx, stocks = [], []
+    for symbol in ("_SPX",) + STOCKS:
+        try:
+            rows = fetch(symbol)
+        except Exception as e:
+            print("bigopt:", symbol, type(e).__name__)
+            continue
+        last = state.get(symbol)
+        state[symbol] = (now, volumes(rows))
+        if last and now - last[0] <= timedelta(minutes=25) and last[0].date() == now.date():
+            (spx if symbol == "_SPX" else stocks).extend(big(symbol, rows, last[1]))
+    return sorted(spx, key=lambda x: -x["value"]), sorted(stocks, key=lambda x: -x["value"])
+
+
+def run(send):
+    state = {}
+    while True:
+        now = datetime.now(NY)
+        if market_time(now):
+            spx, stocks = scan(state, now)
+            record(spx[:20] + stocks[:20], now)
+            if spx or stocks:
+                send(message(spx, stocks, now))
+            time.sleep(EVERY)
+        else:
+            time.sleep(60)
+
+
+def start(send):
+    threading.Thread(target=run, args=(send,), daemon=True, name="bigopt").start()
+
+
+if __name__ == "__main__":          # فحص: أكبر العقود من قراءة وحدة، بدون إرسال
+    for symbol in ("_SPX", "NVDA"):
+        rows = chain(symbol)
+        print(symbol, len(rows), {k: rows[0].get(k) for k in ("option", "volume", "last_trade_price", "bid", "ask")})
+        print(message(big(symbol, rows, {}), [], datetime.now(NY)))

@@ -390,7 +390,7 @@ def main():
     if test:
         s.tg_send("✅ بوت الليل يعمل الآن. أرسل: تحليل")
     gamma_feed.start()                          # الجاما من القناة العامة
-    orderflow.start("night", s.tg_send)         # تجربة: تسجيل الأوردرفلو والصفقات الكبيرة
+    orderflow.start("night", None)              # تجربة: تسجيل الأوردرفلو بالخلفية بدون رسائل
     while datetime.now(s.NY) < until and (test or in_window(datetime.now(s.NY))):
         try:
             r = requests.get(f"https://api.telegram.org/bot{s.TG_TOKEN}/getUpdates",
