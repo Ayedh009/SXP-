@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import gex
 import sweep
 
 NY = ZoneInfo("America/New_York")
@@ -33,7 +34,7 @@ def num(v):
 
 
 def chain(symbol):
-    r = requests.get(URL.format(symbol), headers={"User-Agent": "Mozilla/5.0"}, timeout=40)
+    r = requests.get(URL.format(symbol), headers=gex.UA, timeout=40)
     r.raise_for_status()
     return r.json()["data"]["options"]
 
