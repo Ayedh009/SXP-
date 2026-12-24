@@ -4,7 +4,8 @@
   الجاما  : موجبة (السوق يرتد) = دخول على الكنس، والإقفال عند آخر هدف.
            سالبة (الحركة تتسارع) = ما ندخل إلا بعد التأكيد، والوقف يلاحق الأهداف، وبعد آخر هدف نترك الباقي يمشي.
   التأكيد: كسر هيكل معاكس (MSS) خلال ساعة = رفع الحجم أو نقل الوقف للتعادل.
-  الوقف  : إغلاق شمعة خلف ذيل الكنس.
+  الوقف  : إغلاق شمعة خلف ذيل الكنس بنقطتين أمان، ووقف طوارئ فوري لو تعداه السعر بـ 5 نقاط.
+  الفلتر : على جدار الكول/البوت الأساسي فقط، من 9:45 إلى 3:30 نيويورك، والهدف الأول لا يقل عن مسافة الوقف.
   الأهداف: مستويات السيولة اللي بطريق الصفقة (قاع/قمة صغيرة، أمس، الليل، اليوم، تجمعات الجاما) وآخرها الجدار المقابل.
            عند أول هدف: جني نصف + تعادل، وعند آخر هدف: إقفال.
 كل صفقة تنحفظ في stats/gamma_sweep.csv بالنقاط على SPX (مو سعر العقد)، نصف على أول هدف ونصف على الخروج.
@@ -15,7 +16,7 @@ import json
 import os
 import threading
 import time
-from datetime import time as dtime
+from datetime import time as dtime, timedelta
 
 import requests
 
@@ -30,6 +31,14 @@ COOLDOWN = 30 * 60
 MIN_TARGET = 3.0          # أقرب هدف لازم يبعد 3 نقاط على الأقل عن الدخول
 MERGE = 3.0               # مستويين بينهم 3 نقاط أو أقل = هدف واحد
 MAX_TARGETS = 4
+STOP_BUFFER = 2.0         # مسافة أمان خلف ذيل الكنس
+HARD_STOP = 5.0           # وقف طوارئ: يتعدى الوقف بهالنقاط = خروج فوري بدون انتظار الإغلاق
+CONFIRM_GAP = 2.0         # مستوى التأكيد يبعد نقطتين على الأقل عن إغلاق شمعة الكنس
+ENTRY_FROM = dtime(9, 45)
+ENTRY_TO = dtime(15, 30)
+HALF_DAYS = {"2026-12-24": dtime(12, 30), "2027-11-26": dtime(12, 30)}     # السوق يقفل 1 الظهر
+HOLIDAYS = {"2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+            "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
 PAGE_FILE = "state/gamma_trade.json"          # اللي تقرأه لوحة الويب
 _lock = threading.Lock()
 STATS_WORDS = {"نتائج القاما", "نتائج قاما", "نتائج الجاما", "استراتيجية القاما"}
@@ -69,6 +78,16 @@ def swept(bar, k, side):
     if side == "PUT":
         return bar.o < k and bar.h >= k + 0.25 and bar.c <= k - 0.5 and _wick_ok(bar, side)
     return bar.o > k and bar.l <= k - 0.25 and bar.c >= k + 0.5 and _wick_ok(bar, side)
+
+
+def entry_time(t):
+    """هل الوقت (نيويورك) يسمح بصفقة جديدة؟"""
+    day = t.date().isoformat()
+    return t.weekday() < 5 and day not in HOLIDAYS and ENTRY_FROM <= t.time() <= HALF_DAYS.get(day, ENTRY_TO)
+
+
+def reward_ok(goals, price, stop):
+    return abs(goals[0][0] - price) >= abs(stop - price)
 
 
 def internal_liquidity(bars, side, price):
@@ -141,14 +160,14 @@ def targets(closed, side, price, stop, c):
 
 def new_trade(side, wall, bar, closed, price, c):
     d = -1 if side == "PUT" else 1
-    stop = bar.h if side == "PUT" else bar.l
+    stop = bar.h + STOP_BUFFER if side == "PUT" else bar.l - STOP_BUFFER
     before = closed[-7:-1]
     if side == "PUT":
         mss = min([x.l for x in before] or [bar.l])
-        mss = min(mss, bar.c) if mss < bar.c else bar.l
+        mss = min(mss if mss < bar.c else bar.l, bar.c - CONFIRM_GAP)
     else:
         mss = max([x.h for x in before] or [bar.h])
-        mss = max(mss, bar.c) if mss > bar.c else bar.h
+        mss = max(mss if mss > bar.c else bar.h, bar.c + CONFIRM_GAP)
     goals = targets(closed, side, price, stop, c)
     return {"side": side, "wall": wall, "entry": price, "stop": stop, "mss": mss, "targets": goals,
             "tp1": goals[0][0], "tp2": goals[-1][0] if len(goals) > 1 else None, "next": 0,
@@ -173,7 +192,8 @@ def entry_text(tr, c):
                 f"✅ التأكيد: إغلاق 5د {under} {tr['mss']:,.1f}"]
     plan = ("📌 الوقف يلاحق الأهداف، وبعد آخر هدف نترك الباقي يمشي" if tr["neg"]
             else "📌 اقفل الصفقة عند آخر هدف")
-    return "\n".join(head + [f"🛑 الوقف: إغلاق 5د {over} {tr['stop']:,.1f}"]
+    return "\n".join(head + [f"🛑 الوقف: إغلاق 5د {over} {tr['stop']:,.1f}",
+                              f"🚨 طوارئ فوري: {tr['stop'] + (HARD_STOP if put else -HARD_STOP):,.1f}"]
                      + [f"🎯 TP{i} {p:,.1f} — {n}" for i, (p, n) in enumerate(tr["targets"], 1)]
                      + [plan, "⚠️ تحت التجربة"])
 
@@ -191,9 +211,13 @@ def confirm_wait(tr, bar):
     if (bar.c - tr["stop"]) * d < 0:
         return cancel("السعر أقفل خلف ذيل الكنس قبل التأكيد")
     if (bar.c - tr["mss"]) * d > 0:
+        if not entry_time(bar.t + timedelta(seconds=BAR)):
+            return cancel("التأكيد جا خارج وقت الدخول")
         goals = [g for g in tr["targets"] if (g[0] - bar.c) * d >= MIN_TARGET]
         if not goals:
             return cancel("التأكيد جا متأخر والأهداف فاتت")
+        if not reward_ok(goals, bar.c, tr["stop"]):
+            return cancel("الهدف الأول أقرب من الوقف")
         tr.update(waiting=False, confirmed=True, entry=bar.c, targets=goals, tp1=goals[0][0],
                   tp2=goals[-1][0] if len(goals) > 1 else None, bars=0)
         msg = (f"{'🔴' if d < 0 else '🟢'} تأكيد — ادخل {label} الحين\n💵 الدخول {bar.c:,.1f}\n"
@@ -254,6 +278,28 @@ def publish(body):
     return True
 
 
+def _close(tr, event, price, when, title, msgs, rows):
+    d = -1 if tr["side"] == "PUT" else 1
+    label = "بوت" if tr["side"] == "PUT" else "كول"
+    move = (price - tr["entry"]) * d
+    points = round(0.5 * (tr["tp1"] - tr["entry"]) * d + 0.5 * move, 1) if tr["hit1"] else round(move, 1)
+    msgs.append(f"{title}\nاستراتيجية القاما ({label}) | دخول {tr['entry']:,.1f} → خروج {price:,.1f}\n"
+                f"النتيجة: {points:+.1f} نقطة")
+    rows.append(_row(tr, event, price, when, points))
+    tr["result"], tr["points"], tr["event"] = title, points, event
+
+
+def _hard_stop(tr, price, when, opened, msgs, rows):
+    """وقف الطوارئ: السعر تعدى الوقف بـ 5 نقاط. opened = سعر فتح الشمعة لو فتحت أبعد من الوقف."""
+    d = -1 if tr["side"] == "PUT" else 1
+    level = current_stop(tr) - d * HARD_STOP
+    if (price - level) * d > 0:
+        return False
+    out = level if (opened - level) * d > 0 else opened
+    _close(tr, "stop" if not tr["hit1"] else "trail", out, when, "🚨 وقف الطوارئ — اخرج الحين", msgs, rows)
+    return True
+
+
 def follow(tr, bar):
     """يطبق شمعة واحدة على الصفقة. يرجع (رسائل، صفوف السجل، انتهت؟)."""
     if tr.get("waiting"):
@@ -264,22 +310,16 @@ def follow(tr, bar):
     tr["last"], tr["bars"] = bar.t.timestamp(), tr["bars"] + 1
     when = bar.t
 
-    def close(event, price, title):
-        move = (price - tr["entry"]) * d
-        points = round(0.5 * (tr["tp1"] - tr["entry"]) * d + 0.5 * move, 1) if tr["hit1"] else round(move, 1)
-        msgs.append(f"{title}\nاستراتيجية القاما ({label}) | دخول {tr['entry']:,.1f} → خروج {price:,.1f}\n"
-                    f"النتيجة: {points:+.1f} نقطة")
-        rows.append(_row(tr, event, price, when, points))
-        tr["result"], tr["points"], tr["event"] = title, points, event
-
+    if _hard_stop(tr, bar.l if d > 0 else bar.h, when, bar.o, msgs, rows):
+        return msgs, rows, True
     stop = current_stop(tr)
     if (bar.c - stop) * d < 0:                       # الوقف أولاً (بالإغلاق)
         if not tr["hit1"]:
-            close("stop", bar.c, "🛑 ضرب الوقف — اخرج")
+            _close(tr, "stop", bar.c, when, "🛑 ضرب الوقف — اخرج", msgs, rows)
         elif tr.get("lock") is not None:
-            close("trail", bar.c, "🏁 خروج على الوقف الملاحق (ربح محفوظ)")
+            _close(tr, "trail", bar.c, when, "🏁 خروج على الوقف الملاحق (ربح محفوظ)", msgs, rows)
         else:
-            close("be", bar.c, "⚪ خروج على التعادل")
+            _close(tr, "be", bar.c, when, "⚪ خروج على التعادل", msgs, rows)
         return msgs, rows, True
     best = bar.l if d < 0 else bar.h
     goals = tr.get("targets") or [[p, ""] for p in (tr["tp1"], tr["tp2"]) if p]
@@ -293,7 +333,7 @@ def follow(tr, bar):
                         f"جاما سالبة: لا تقفل الباقي، وقفك الحين {tr['lock']:,.1f} ويلاحق السعر")
             break
         if n + 1 == len(goals):
-            close(f"tp{n + 1}", level, f"🏁 وصل آخر هدف TP{n + 1} ({name}) — اقفل الصفقة")
+            _close(tr, f"tp{n + 1}", level, when, f"🏁 وصل آخر هدف TP{n + 1} ({name}) — اقفل الصفقة", msgs, rows)
             return msgs, rows, True
         following = f"الهدف التالي TP{n + 2}: {goals[n + 1][0]:,.1f} — {goals[n + 1][1]}"
         if n and tr.get("neg"):
@@ -313,7 +353,7 @@ def follow(tr, bar):
     elif not tr["confirmed"] and tr["bars"] == CONFIRM_BARS:
         msgs.append(f"⏳ مرت ساعة بدون تأكيد ({label}): ابقَ على نصف الحجم أو اخرج")
     if tr["bars"] >= MAX_BARS:
-        close("time", bar.c, "⌛ انتهت مدة المتابعة (3 ساعات)")
+        _close(tr, "time", bar.c, when, "⌛ انتهت مدة المتابعة (3 ساعات)", msgs, rows)
         return msgs, rows, True
     return msgs, rows, False
 
@@ -340,21 +380,33 @@ def step(state, ns, c=None):
             if done:
                 del state["trade"]
                 break
+        tr = state.get("trade")
+        if tr and not tr.get("waiting"):               # طوارئ على السعر اللحظي بدون انتظار الشمعة
+            msgs, rows = [], []
+            if _hard_stop(tr, ns.price, ns.now, ns.price, msgs, rows):
+                out += msgs
+                publish(snapshot(tr, True))
+                for r in rows:
+                    _log(r)
+                del state["trade"]
         return out
     bar = ns.closed[-1]
     now = ns.now.timestamp()
     if not c or now - (bar.t.timestamp() + BAR) >= BAR or bar.t.timestamp() <= state.get("seen", 0):
         return out
     state["seen"] = bar.t.timestamp()
+    if not entry_time(ns.now):
+        return out
     last = state.setdefault("sig", {})
     for side, key in (("PUT", "top_c"), ("CALL", "top_p")):
-        # الجدار = أقوى سترايك خلف سعر فتح الشمعة (مثل ما كان قبل الكنس)، القائمة مرتبة من الأقوى
-        k = next((s for s, _ in c[key] if (s - bar.o) * (1 if side == "PUT" else -1) > 0), None)
+        k = c.get("call_wall" if side == "PUT" else "put_wall")     # الجدار الأساسي فقط
         if k is None or not swept(bar, k, side) or now - last.get(side, 0) < COOLDOWN:
             continue
         if (ns.price - (bar.h if side == "PUT" else bar.l)) * (-1 if side == "PUT" else 1) <= 0:
             continue                                             # السعر رجع تجاوز الذيل قبل ما نرسل
         tr = new_trade(side, k, bar, ns.closed, ns.price, c)
+        if not tr["waiting"] and not reward_ok(tr["targets"], ns.price, tr["stop"]):
+            continue                                             # الهدف الأول أقرب من الوقف
         last[side] = now
         state["trade"] = tr
         tr["since"] = int(bar.t.timestamp())

@@ -749,7 +749,7 @@ def wall_alerts(state, ns, c=None):
             watch = "كنس ورجوع = إشارة بوت" if wall_side == "CALL" else "كنس ورجوع = إشارة كول"
             out.append(f"⚠️ تنبيه قاما: السعر قرب من {name} {k:,.0f}\n"
                        f"السعر {price:,.1f} | باقي {abs(k - price):.1f} نقطة\n"
-                       f"انتظر إغلاق شمعة 5د: {watch}\n⚡ {regime}")
+                       f"{f'انتظر إغلاق شمعة 5د: {watch}' if sweep.entry_time(ns.now) else 'خارج وقت الإشارات (9:45 إلى 3:30 نيويورك)'}\n⚡ {regime}")
     return out
 
 

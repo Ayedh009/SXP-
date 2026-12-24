@@ -49,7 +49,7 @@ class GexTest(unittest.TestCase):
 
 
 class WallAlertTest(unittest.TestCase):
-    C = {"top_c": [(7350, 9.0)], "top_p": [(7300, -9.0)], "pos": True, "zg": 7320}
+    C = {"top_c": [(7350, 9.0)], "top_p": [(7300, -9.0)], "call_wall": 7350, "put_wall": 7300, "pos": True, "zg": 7320}
 
     def ns(self, price, o, h, l, c):
         from types import SimpleNamespace as N
@@ -107,7 +107,7 @@ class WallAlertTest(unittest.TestCase):
         out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7342, 7343, 7299, 7303)), c)
         self.assertTrue(any("لا تقفل الباقي" in m for m in out))
         self.assertTrue(all(t["hit"] for t in gex.sweep.snapshot(state["trade"])["targets"]))
-        out = gex.wall_alerts(state, self.later(ns, self.bar(15, 7303, 7346, 7302, 7345)), c)
+        out = gex.wall_alerts(state, self.later(ns, self.bar(15, 7303, 7323, 7302, 7322)), c)
         self.assertTrue(any("الملاحق" in m for m in out))
         self.assertNotIn("trade", state)
 
@@ -115,7 +115,7 @@ class WallAlertTest(unittest.TestCase):
         c = {**self.C, "pos": False}
         state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
         gex.wall_alerts(state, ns, c)
-        out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7354, 7345, 7353)), c)
+        out = gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7355, 7345, 7354)), c)
         self.assertTrue(any("ألغيت" in m for m in out))
         self.assertNotIn("trade", state)
         self.assertIn("ما فيه صفقات", gex.sweep.stats_text())
@@ -125,8 +125,30 @@ class WallAlertTest(unittest.TestCase):
         gex.wall_alerts(state, ns, self.C)
         gex.wall_alerts(state, self.later(ns, self.bar(5, 7345, 7353, 7345, 7350)), self.C)     # ذيل فقط
         self.assertIn("trade", state)
-        out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7350, 7354, 7349, 7353)), self.C)
-        self.assertTrue(any("ضرب الوقف" in m and "-8.0" in m for m in out))
+        out = gex.wall_alerts(state, self.later(ns, self.bar(10, 7350, 7355, 7349, 7354)), self.C)
+        self.assertTrue(any("ضرب الوقف" in m and "-9.0" in m for m in out))
+        self.assertNotIn("trade", state)
+
+    def test_hard_stop_on_live_price(self):
+        state, ns = {}, self.ns(7345, 7347, 7351, 7344, 7345)
+        gex.wall_alerts(state, ns, self.C)
+        self.assertEqual(state["trade"]["stop"], 7353)
+        ns.price = 7358.5
+        self.assertTrue(any("الطوارئ" in m for m in gex.wall_alerts(state, ns, self.C)))
+        self.assertNotIn("trade", state)
+
+    def test_entry_filters(self):
+        early = self.ns(7345, 7347, 7351, 7344, 7345)
+        early.now = early.now.replace(hour=9, minute=40)
+        early.closed[0].t = early.now.replace(minute=34)
+        state = {}
+        gex.wall_alerts(state, early, self.C)
+        self.assertNotIn("trade", state)
+        near_target = {**self.C, "zg": 7340}                       # هدف على 5 نقاط ووقف على 8
+        gex.wall_alerts(state, self.ns(7345, 7347, 7351, 7344, 7345), near_target)
+        self.assertNotIn("trade", state)
+        weak = {**self.C, "call_wall": 7400}                       # 7350 مو الجدار الأساسي
+        gex.wall_alerts(state, self.ns(7345, 7347, 7351, 7344, 7345), weak)
         self.assertNotIn("trade", state)
 
     def test_near_once(self):
