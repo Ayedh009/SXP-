@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 docs/data/*.json
+
+opening.json
+opening_test.png

@@ -13,6 +13,8 @@ on:
       - docs/**
       - state/gamma.json
       - state/gamma_trade.json
+      - state/opening.json
+      - stats/opening_backtest.json
       - tools/gamma_to_dashboard.py
       - tools/export_dashboard.py
       - bots/waves.py

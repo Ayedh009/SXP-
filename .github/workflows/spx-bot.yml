@@ -37,7 +37,7 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - run: sudo apt-get install -y libfribidi0 libraqm0 >/dev/null 2>&1 || true
+      - run: sudo apt-get install -y libfribidi0 libraqm0 fonts-noto-core >/dev/null 2>&1 || true
       - run: pip install -r requirements.txt
 
       - uses: actions/cache/restore@v4

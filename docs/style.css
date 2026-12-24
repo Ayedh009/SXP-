@@ -196,3 +196,14 @@ body.chartonly .hero{display:none}
 .brhead.put{border-color:#ef4444;background:rgba(239,68,68,.14)}
 #brBody p{margin:4px 0;line-height:1.7}
 .brrules{margin-top:8px;font-size:.78rem;opacity:.7;line-height:1.8}
+
+/* سيناريو الافتتاح */
+.opnow{display:flex;flex-direction:column;gap:4px;border:1px solid #334155;border-radius:10px;padding:10px 12px;text-align:center}
+.opnow.call{border-color:#22c55e}.opnow.put{border-color:#ef4444}.opnow b{font-size:1.25rem}
+.opgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.opgrid div{border:1px solid #334155;border-radius:8px;padding:6px 8px}.opgrid small{display:block;opacity:.7}
+.oprow{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid rgba(148,163,184,.18);font-size:.85rem}
+.optabs{display:flex;gap:6px}.optabs button{flex:1;padding:6px;border-radius:8px;border:1px solid #334155;background:transparent;color:inherit}
+.optabs button.on{background:#334155}
+.opup{color:#22c55e}.opdn{color:#ef4444}.oph{font-size:.8rem;opacity:.7;line-height:1.8}
+#openCard h3{margin:12px 0 4px;font-size:.95rem}

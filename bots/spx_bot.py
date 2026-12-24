@@ -51,6 +51,7 @@ import waves
 import zones
 import gamma_feed
 import help_text
+import opening
 import gex
 import sweep
 import hero
@@ -2011,6 +2012,11 @@ class Bot:
     # ---- الدورة الرئيسية ----
     def tick(self):
         now = datetime.now(NY)
+        try:       # سيناريو الافتتاح: البطاقة 9:20 والنتيجة 9:50
+            opening.tick(now, TG_TOKEN, TG_CHATS)
+        except Exception as e:
+            log.exception("سيناريو الافتتاح")
+            self.alert_error("سيناريو الافتتاح", e)
         if now.weekday() >= 5 or not (OPEN <= now.time() <= END_WINDOW):
             return
         with self.lock:
@@ -2226,6 +2232,9 @@ class Bot:
                             ns = self.snapshot(last_session=True)
                             held = dict(self.follows)
                         muhazzem.reply(m, self.api, ns, held, tg_send)
+                        continue
+                    if opening.is_command(text):
+                        tg_send(opening.answer(), chat)
                         continue
                     if dayplan.parse(text):
                         if dayplan.parse(text) == "stats":

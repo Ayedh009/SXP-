@@ -21,6 +21,14 @@ def copy_trade(src=os.path.join(ROOT, "state", "gamma_trade.json"), out=OUT):
         shutil.copy(src, os.path.join(out, "gamma_trade.json"))
 
 
+def copy_opening(root=ROOT, out=OUT):
+    """سيناريو الافتتاح: السجل الحي والاختبار التاريخي."""
+    for folder, name in (("state", "opening.json"), ("stats", "opening_backtest.json")):
+        src = os.path.join(root, folder, name)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(out, name))
+
+
 def level(id_, price, label):
     return {"id": id_, "role": "gex", "label": label, "price": round(float(price), 2)}
 
@@ -53,5 +61,6 @@ def run(src=SRC, out=OUT, now=None):
 if __name__ == "__main__":
     g, n = run()
     copy_trade()
+    copy_opening()
     print("gamma", "none" if g.get("empty") else f"updated={g.get('updated')} source={g.get('source')}", "| chart lines", n)
 

@@ -26,6 +26,7 @@ import follow
 import gamma_feed
 import gex
 import help_text
+import opening
 import sweep
 import liquidity
 import madaa
@@ -272,6 +273,9 @@ def handle(state, message):
         return
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
+        return
+    if opening.is_command(text):
+        s.tg_send(opening.answer(), chat)
         return
     if dayplan.parse(text):
         if dayplan.parse(text) == "stats":
