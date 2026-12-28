@@ -22,6 +22,8 @@ import dayplan
 import digital
 import night_trades
 import flow
+import futures
+from futures import live_candles, merge_live
 import follow
 import gamma_feed
 import gex
@@ -57,39 +59,6 @@ def in_window(now):
 
 def in_rth(t):
     return dtime(9, 30) <= t.time() < dtime(16, 0)
-
-
-def live_candles(interval="5m", seconds=86400):
-    """عقد S&P 500 في Hyperliquid: شغال 24 ساعة وبدون تأخير."""
-    now = int(time.time())
-    r = requests.post("https://api.hyperliquid.xyz/info", timeout=15, json={
-        "type": "candleSnapshot",
-        "req": {"coin": "xyz:SP500", "interval": interval, "startTime": (now - seconds) * 1000,
-                "endTime": now * 1000}})
-    r.raise_for_status()
-    return [s.Candle(datetime.fromtimestamp(x["t"] // 1000, s.NY), float(x["o"]), float(x["h"]),
-                     float(x["l"]), float(x["c"]), float(x["v"])) for x in r.json()]
-
-
-def merge_live(es, live, now):
-    """يكمل آخر دقايق ES المتأخرة من المصدر اللحظي. يرجع None إذا المصدر ما ينفع."""
-    es = [c for c in es if int(c.t.timestamp()) % 300 == 0]     # نشيل صف السعر غير المكتمل
-    if len(es) < 20 or not live or now - live[-1].t > timedelta(minutes=10):
-        return None
-    cut = es[-3].t              # آخر شمعتين من ES ممكن تكون ناقصة
-    by_t = {c.t: c for c in live}
-    both = [(by_t[c.t], c) for c in es if c.t <= cut and c.t in by_t][-12:]
-    if len(both) < 6:
-        return None
-    off = statistics.median(a.c - b.c for a, b in both)
-    # بعد تبديل عقد ES يصير الفرق 60 إلى 70 نقطة وهذا طبيعي، المهم يكون ثابت
-    if abs(off) > 150 or statistics.median(abs(a.c - b.c - off) for a, b in both) > 6:
-        return None
-    # فوليوم المصدر اللحظي صغير، نكبره لمقياس ES
-    scale = sum(b.v for _, b in both) / (sum(a.v for a, _ in both) or 1)
-    tail = [s.Candle(c.t, c.o - off, c.h - off, c.l - off, c.c - off, c.v * scale)
-            for c in live if c.t > cut]
-    return [c for c in es if c.t <= cut] + tail
 
 
 CAL = {"adj": 0.0, "t": 0.0}      # معايرتك اليدوية للسعر اللحظي (أمر: معايرة 7345.5)
@@ -276,6 +245,9 @@ def handle(state, message):
     now = datetime.now(s.NY)
     if help_text.is_command(text):
         s.tg_send(help_text.TEXT, chat)
+        return
+    if futures.is_command(text):
+        s.tg_send(futures.answer(api), chat)
         return
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)

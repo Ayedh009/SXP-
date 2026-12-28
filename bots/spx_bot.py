@@ -40,6 +40,7 @@ import ask
 import clock
 import dayplan
 import flow
+import futures
 import follow
 import trades_group
 import channel
@@ -2056,6 +2057,11 @@ class Bot:
             except Exception as e:
                 log.exception("متابعة/سيولة")
                 self.alert_error("المتابعة وقراءة السيولة", e)
+            try:       # انحراف SMT بين SPX و ES و NQ
+                futures.tick(self.api, ns, tg_send, self.flow_memo.setdefault("smt", {}), now)
+            except Exception as e:
+                log.exception("انحراف SMT")
+                self.alert_error("انحراف SMT", e)
             try:       # مدى الربع والساعة
                 madaa.tick(self.api, ns, tg_send)
             except Exception as e:
@@ -2151,7 +2157,7 @@ class Bot:
                 out.append(f"{'✅ وصلها' if hit else '❌ ما وصلها'}: {level} {'كول' if side == 'CALL' else 'بوت'}")
                 csv_append(os.path.join(os.path.dirname(ASK_CSV), "liquidity.csv"),
                            ["date", "side", "level", "reached"],
-                           {"date": data["date"], "side": side, "level": level, "reached": int(hit)})
+                           [data["date"], side, level, int(hit)])
         tg_send("\n".join(out))
 
     def ask_reply(self, want, chat, sent_at):
@@ -2165,8 +2171,8 @@ class Bot:
         tg_send(ask.answer(ns, want, asked), chat if str(chat).startswith("-") else None)
         if not ns.stale:     # سجل طلباتك حتى نراجع لاحقاً
             csv_append(ASK_CSV, ["date", "time_ny", "want", "price", "votes"],
-                       {"date": f"{asked:%Y-%m-%d}", "time_ny": f"{asked:%H:%M}", "want": want,
-                        "price": f"{ns.price:.2f}", "votes": sum(x for _, x in ask.votes(ns))})
+                       [f"{asked:%Y-%m-%d}", f"{asked:%H:%M}", want, f"{ns.price:.2f}",
+                        sum(x for _, x in ask.votes(ns))])
 
     def report_reply(self, cmd, chat):
         """تحليل فريم / ملخص / نصيحتك."""
@@ -2243,6 +2249,9 @@ class Bot:
                             ns = self.snapshot(last_session=True)
                             held = dict(self.follows)
                         muhazzem.reply(m, self.api, ns, held, tg_send)
+                        continue
+                    if futures.is_command(text):
+                        tg_send(futures.answer(self.api), chat if chat.startswith("-") else None)
                         continue
                     if opening.is_command(text):
                         tg_send(opening.answer(), chat)
