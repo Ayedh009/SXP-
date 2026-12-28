@@ -1,0 +1,5 @@
+date,candle_ny,alert_ny,kind,side,broke,held,price,price_30m,points
+2026-12-28,12:25,12:41,low,CALL,NQ,SPX+ES,7404.31,7404.75,+0.44
+2026-12-28,12:45,13:00,low,CALL,SPX,ES,7402.98,7410.63,+7.65
+2026-12-28,13:10,13:25,high,PUT,NQ,SPX+ES,7405.82,7413.42,-7.60
+2026-12-28,14:15,14:30,high,PUT,NQ,ES,7418.15,7415.70,+2.45
