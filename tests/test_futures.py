@@ -80,3 +80,10 @@ text = futures.analyze(Full(), es[-1].t + futures.FIVE)
 assert "فرق العقد عن سباكس: +60.0" in text and "السيناريو" in text, text
 print(text)
 print("OK")
+
+# المغناطيس = أقوى تجمع متقارب، مو أكبر سترايك لحاله
+import gex                   # noqa: E402
+rows = [(7450, 1694e6), (7425, 1471e6), (7430, 1165e6), (7420, 914e6), (7400, -358e6)]
+assert gex.find_magnet(rows, 7430.93) == 7425 and gex.find_magnet(rows, 7404.7) == 7425
+assert gex.find_magnet([(7450, 100), (7400, 90)], 7430) == 7450
+print("magnet OK")

@@ -154,6 +154,22 @@ def zero_gamma(s, opts, now):
     return min(cross, key=lambda x: abs(x - s)) if cross else None
 
 
+MAGNET_SPAN = 5.0       # السترايكات اللي بينها 5 نقاط أو أقل تعتبر تجمع واحد
+
+
+def find_magnet(rows, price):
+    """rows: [(سترايك، جاما)]. المغناطيس = وسط أقوى تجمع سترايكات متقاربة ضمن 1% من السعر،
+    مو أكبر سترايك لحاله. عند التساوي: الأكبر جاما ثم الأقرب للسعر."""
+    mag = {}
+    for k, v in rows:
+        if abs(k - price) <= price * 0.01:
+            mag[k] = mag.get(k, 0) + abs(v)
+    if not mag:
+        return None
+    return max(mag, key=lambda k: (sum(v for j, v in mag.items() if abs(j - k) <= MAGNET_SPAN),
+                                   mag[k], -abs(k - price)))
+
+
 def compute(spot, stamp, opts, now, price=None):
     """يحسب كل شيء. price = السعر الحي (لو مختلف عن سعر CBOE مثل الليل)."""
     price = price or spot
@@ -182,9 +198,7 @@ def compute(spot, stamp, opts, now, price=None):
     below = [kv for kv in puts.items() if kv[0] <= price]
     call_wall = max(above, key=lambda kv: kv[1])[0] if above else (top_c[0][0] if top_c else None)
     put_wall = min(below, key=lambda kv: kv[1])[0] if below else (top_p[0][0] if top_p else None)
-    mag = {k: abs(calls.get(k, 0)) + abs(puts.get(k, 0)) for k in set(calls) | set(puts)
-           if abs(k - price) <= price * 0.01}
-    magnet = max(mag, key=mag.get) if mag else None
+    magnet = find_magnet(list(calls.items()) + list(puts.items()), price)
     return {"exp": exp, "price": price, "cboe_spot": spot, "stamp": stamp, "now": now,
             "top_c": top_c, "top_p": top_p, "tc": tc, "tp": tp, "net": tc + tp, "zg": zg,
             "pos": (price >= zg) if zg else (tc + tp) > 0,
@@ -239,16 +253,12 @@ def parse_user(text, now=None):
         exp = now.date()
     above = [kv for kv in top_c if kv[0] >= price]
     below = [kv for kv in top_p if kv[0] <= price]
-    mag = {}
-    for k, v in top_c + top_p:
-        if abs(k - price) <= price * 0.01:
-            mag[k] = mag.get(k, 0) + abs(v)
     return {"exp": exp, "price": price, "cboe_spot": price, "stamp": None, "now": now, "top_c": top_c[:5],
             "top_p": top_p[:5], "tc": tc, "tp": tp, "net": net, "zg": zg,
             "pos": (price >= zg) if zg else net > 0,
             "call_wall": (max(above, key=lambda kv: kv[1]) if above else top_c[0])[0],
             "put_wall": (min(below, key=lambda kv: kv[1]) if below else top_p[0])[0],
-            "magnet": max(mag, key=mag.get) if mag else None, "user": True}
+            "magnet": find_magnet(top_c[:5] + top_p[:5], price), "user": True}
 
 
 def _save_user(c):
@@ -293,15 +303,11 @@ def reprice(c, price):
     """نفس رسالتك لكن على سعر ثاني: يعيد تحديد الجدران والمغناطيس ونوع الجاما."""
     above = [kv for kv in c["top_c"] if kv[0] >= price]
     below = [kv for kv in c["top_p"] if kv[0] <= price]
-    mag = {}
-    for k, v in c["top_c"] + c["top_p"]:
-        if abs(k - price) <= price * 0.01:
-            mag[k] = mag.get(k, 0) + abs(v)
     return {**c, "price": price,
             "pos": (price >= c["zg"]) if c["zg"] else c["net"] > 0,
             "call_wall": (max(above, key=lambda kv: kv[1]) if above else c["top_c"][0])[0],
             "put_wall": (min(below, key=lambda kv: kv[1]) if below else c["top_p"][0])[0],
-            "magnet": max(mag, key=mag.get) if mag else None}
+            "magnet": find_magnet(list(c["top_c"]) + list(c["top_p"]), price)}
 
 
 def handle_user(text, now=None, live=None):
@@ -611,7 +617,7 @@ def analysis(c, lv, prev=None):
     if walls:
         out.append("  |  ".join(walls))
     if c["magnet"]:
-        out.append(f"🧲 المغناطيس (أكبر تجمع) {c['magnet']:,.0f} ({c['magnet'] - p:+.0f})")
+        out.append(f"🧲 المغناطيس (أقوى تجمع) {c['magnet']:,.0f} ({c['magnet'] - p:+.0f})")
     if c["zg"]:
         out.append(f"⚖️ صفر الجاما {c['zg']:,.0f} ({c['zg'] - p:+.0f}): "
                    + ("كسره لتحت يحوّل السوق لجاما سالبة وتتسارع الحركة" if c["pos"]
