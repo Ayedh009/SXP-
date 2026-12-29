@@ -11,6 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bots"))
 import spx_bot as s          # noqa: E402
 import futures               # noqa: E402
 
+# لو spx_bot تحمّل قبلنا من اختبار ثاني، المسار يبقى على السجل الحقيقي، فنثبته على ملف مؤقت
+futures.CSV_PATH = os.path.join(os.environ["STATS_DIR"], "smt.csv")
+
 T0 = datetime(2026, 12, 28, 9, 30, tzinfo=s.NY)
 BASE = [100, 99, 98, 95, 98, 99, 100, 101, 99, 97, 96]   # قاع مؤكد عند الشمعة 3
 

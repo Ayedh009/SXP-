@@ -360,6 +360,59 @@ def read_alerts():
     return list(reversed(log[-12:]))
 
 
+# ───────────────────────── الصفحة الرئيسية ─────────────────────────
+def market_card(name, daily, five):
+    """بطاقة السوق: السعر، اتجاه اليومي، اللحظي (5د مقابل EMA20)، وزخم آخر 30 دقيقة."""
+    cl = [b.c for b in five]
+    moves = [b.h - b.l for b in five[-30:]]
+    avg = sum(moves) / len(moves)
+    diff = cl[-1] - ema(cl[-100:], 20)
+    now_dir = 1 if diff > 0.3 * avg else -1 if diff < -0.3 * avg else 0
+    push = cl[-1] - cl[-7]
+    mom = 1 if push > 1.5 * avg else -1 if push < -1.5 * avg else 0
+    t = trend_of(daily)
+    return dict(name=name, price=R2(cl[-1]), at=int(five[-1].t.timestamp()),
+                trend=dict(text=t["label"], dir=t["dir"]),
+                now=dict(text=("متذبذب", "صاعد", "هابط")[now_dir], dir=now_dir),
+                momentum=dict(text=("هادئ", "مع الكول", "مع البوت")[mom], dir=mom))
+
+
+def next_news(now):
+    try:
+        import news_bot
+        events, _ = news_bot.fetch_events(attempts=2)
+        ahead = [e for e in events if e["t"] >= now]
+        high = [e for e in ahead if e["impact"] == "High"]
+        return [dict(t=int(e["t"].timestamp()), title=news_bot.ar(e["title"]), high=e["impact"] == "High")
+                for e in (high[:1] + [e for e in ahead if e not in high[:1]][:2])]
+    except Exception as e:
+        print("news skipped:", type(e).__name__, e)
+        return None
+
+
+def premarket_rows(limit=10):
+    import spx_bot as s
+    path = os.path.join(ROOT, "stats", "premarket.csv")
+    rows = s.csv_read(path)
+    return dict(total=len(rows), quick=sum(r["quick_hit"] == "1" for r in rows),
+                full=sum(r["result"] == "target" for r in rows), rows=rows[-limit:][::-1])
+
+
+def build_home(api, spx_daily, spx5, now):
+    cards = []
+    try:
+        cards.append(market_card("SPX500", spx_daily, spx5))
+    except Exception as e:
+        print("card SPX500:", type(e).__name__, e)
+    for name, symbol in (("QQQ", "QQQ"), ("NAS100", "%5ENDX")):
+        try:
+            cards.append(market_card(name, to_ns(api._fetch(symbol, "1d", "1y")),
+                                     to_ns(api._fetch(symbol, "5m", "5d"))))
+        except Exception as e:                       # بطاقة ناقصة ما توقف التصدير
+            print(f"card {name}:", type(e).__name__, e)
+    return dict(generated=int(now.timestamp()), markets=cards, news=next_news(now), premarket=premarket_rows())
+
+
 # ───────────────────────── التشغيل ─────────────────────────
 def to_ns(cs):
     return [SimpleNamespace(t=c.t, o=c.o, h=c.h, l=c.l, c=c.c, v=c.v) for c in cs]
@@ -441,6 +494,8 @@ def export(api, out=OUT, now=None):
     levels["hero"] = hero_view(api, now)
     with open(os.path.join(out, "levels.json"), "w", encoding="utf-8") as fh:
         json.dump(levels, fh, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(out, "home.json"), "w", encoding="utf-8") as fh:
+        json.dump(build_home(api, done_daily, comb["5m"], now), fh, ensure_ascii=False, separators=(",", ":"))
     last = comb["5m"][-1] if comb["5m"] else None
     meta = dict(generated=int(now.timestamp()), generated_ny=now.isoformat(),
                 last_bar=int(last.t.timestamp()) if last else None, last_close=R2(last.c) if last else None,

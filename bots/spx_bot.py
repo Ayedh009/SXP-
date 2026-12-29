@@ -218,13 +218,15 @@ class Yahoo:
 
 
 # ───────────────────────── تيليجرام ─────────────────────────
-def tg_send(text, chat=None, reply_to=None):
+def tg_send(text, chat=None, reply_to=None, markup=None):
     """chat=None: إرسال لكل المعرّفات في TELEGRAM_CHAT_ID. أو معرّف واحد محدد."""
     targets = [str(chat)] if chat else TG_CHATS
     sent_id = None
     extra = {}
     if reply_to:
         extra["reply_parameters"] = json.dumps({"message_id": reply_to, "allow_sending_without_reply": True})
+    if markup:
+        extra["reply_markup"] = markup
     for cid in targets:
         try:
             r = requests.post(

@@ -1,0 +1,30 @@
+"""زر «افتح اللوحة» داخل تلقرام (Mini App) وزر القائمة."""
+import json
+import os
+
+import requests
+
+URL = os.getenv("MINIAPP_URL", "https://ayedh009.github.io/SXP-/home.html")
+LABEL = "📱 افتح اللوحة"
+
+
+def markup(chat):
+    """الخاص يفتح اللوحة داخل تلقرام. القروب ما يقبل هذا النوع فيفتحها كرابط."""
+    button = {"text": LABEL}
+    if str(chat).startswith("-"):
+        button["url"] = URL
+    else:
+        button["web_app"] = {"url": URL}
+    return json.dumps({"inline_keyboard": [[button]]}, ensure_ascii=False)
+
+
+def set_menu_button(token):
+    """يضبط زر القائمة جنب خانة الكتابة في الخاص، بدل ضبطه من BotFather."""
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/setChatMenuButton", timeout=15, data={
+            "menu_button": json.dumps({"type": "web_app", "text": "اللوحة", "web_app": {"url": URL}},
+                                      ensure_ascii=False)})
+        if not r.ok:
+            print("menu button:", r.text[:200])
+    except Exception as e:
+        print("menu button:", type(e).__name__)

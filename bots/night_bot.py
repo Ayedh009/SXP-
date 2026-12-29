@@ -34,6 +34,8 @@ import bigopt
 import sweep
 import liquidity
 import madaa
+import miniapp
+import premarket
 import muhazzem
 import waves
 import reports
@@ -252,6 +254,9 @@ def handle(state, message):
     if muhazzem.wants(message):
         muhazzem.reply(message, api, snapshot(), state["follows"], s.tg_send, now)
         return
+    if premarket.is_command(text):
+        s.tg_send(premarket.answer(state), chat)
+        return
     if opening.is_command(text):
         s.tg_send(opening.answer(), chat)
         return
@@ -366,6 +371,7 @@ def main():
         print("stats error:", type(e).__name__)
     if test:
         s.tg_send("✅ بوت الليل يعمل الآن. أرسل: تحليل")
+    miniapp.set_menu_button(s.TG_TOKEN)
     gamma_feed.start()                          # الجاما من القناة العامة
     orderflow.start("night", None)              # تجربة: تسجيل الأوردرفلو بالخلفية بدون رسائل
     while datetime.now(s.NY) < until and (test or in_window(datetime.now(s.NY))):
@@ -380,6 +386,10 @@ def main():
                 ns = snapshot()
                 if ns:
                     gamma_feed.LIVE = ns.price
+                    try:                # رصد ما قبل الجلسة ونتيجته
+                        premarket.tick(state, ns, datetime.now(s.NY))
+                    except Exception as e:
+                        print("premarket:", type(e).__name__, e)
                     follow.check(state["follows"], ns, s.tg_send, datetime.now(s.NY))
                     try:                # القرب من جدار الجاما ورفضه
                         for msg in gex.wall_alerts(state.setdefault("walls", {}), ns):
