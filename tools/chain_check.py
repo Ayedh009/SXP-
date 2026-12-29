@@ -12,3 +12,8 @@ for exp in exps:
         print(exp, name, "rows", len(f), "| near", len(near), "| OI>0", int((near.openInterest > 0).sum()),
               "| IV ok", int(near.impliedVolatility.between(0.03, 2).sum()), "| OI sum", int(near.openInterest.fillna(0).sum()))
     print(c.calls[(c.calls.strike - spot).abs() <= 25][["strike", "openInterest", "volume", "impliedVolatility"]].to_string(index=False))
+
+c = t.option_chain(exps[0])
+for name, f in (("PUTS", c.puts), ("CALLS", c.calls)):
+    print(name)
+    print(f[f.strike.isin([7350, 7400, 7410, 7415, 7420, 7425])][["contractSymbol", "strike", "openInterest", "volume", "impliedVolatility", "lastTradeDate"]].to_string(index=False))
