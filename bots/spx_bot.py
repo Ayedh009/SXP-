@@ -48,6 +48,7 @@ import chart
 import digital
 import liquidity
 import madaa
+import miniapp
 import waves
 import zones
 import gamma_feed
@@ -2251,6 +2252,9 @@ class Bot:
                             ns = self.snapshot(last_session=True)
                             held = dict(self.follows)
                         muhazzem.reply(m, self.api, ns, held, tg_send)
+                        continue
+                    if miniapp.is_command(text):
+                        tg_send("📊 لوحة السوق", chat, markup=miniapp.markup(chat))
                         continue
                     if futures.is_command(text):
                         tg_send(futures.answer(self.api), chat if chat.startswith("-") else None)
