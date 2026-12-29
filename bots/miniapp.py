@@ -5,14 +5,16 @@ import os
 import requests
 
 URL = os.getenv("MINIAPP_URL", "https://ayedh009.github.io/SXP-/home.html")
+# رابط التطبيق من BotFather، يفتح اللوحة داخل تلقرام حتى في القروب
+GROUP_URL = os.getenv("MINIAPP_GROUP_URL", "https://t.me/Aedhtradingbot/Spx")
 LABEL = "📱 افتح اللوحة"
 
 
 def markup(chat):
-    """الخاص يفتح اللوحة داخل تلقرام. القروب ما يقبل هذا النوع فيفتحها كرابط."""
+    """الخاص زر web_app. القروب ما يقبل هذا النوع فيفتح رابط التطبيق."""
     button = {"text": LABEL}
     if str(chat).startswith("-"):
-        button["url"] = URL
+        button["url"] = GROUP_URL
     else:
         button["web_app"] = {"url": URL}
     return json.dumps({"inline_keyboard": [[button]]}, ensure_ascii=False)
