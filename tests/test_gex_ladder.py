@@ -13,10 +13,10 @@ def opt(k, right, oi, iv=0.12, volume=10):
     return {"k": float(k), "right": right, "oi": oi, "iv": iv, "volume": volume}
 
 
-# 7400 أكبر مجموع (كول + بوت) و 7450 أكبر صافي: المغناطيس 7450
+# الاهتمام = أكثر سترايك تداولاً
 rows = [opt(7400, "C", 5000), opt(7400, "P", 3000, volume=900), opt(7450, "C", 9000),
         opt(7450, "P", 100, iv=0.0)]
 d = g.build(rows, date(2026, 12, 29), 7425.0, now)
-assert d["magnet"] == 7450 and d["interest"] == {"k": 7400, "side": "بوت"}, d
+assert d["interest"] == {"k": 7400, "side": "بوت"}, d
 assert [x["k"] for x in d["rows"]] == [7450, 7400]
 assert d["rows"][0]["p"] < 0 < d["rows"][0]["c"]          # IV خربان: أخذ من الكول

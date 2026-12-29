@@ -2,7 +2,8 @@
 """سلم الجاما للصفحة الرئيسية: كل السترايكات من سلسلة ياهو (^SPX) -> docs/data/gex_ladder.json.
 
 العقود المفتوحة تتحدث مرة باليوم، والسعر من levels.json. تقديري، وما يدخل في أي إشارة.
-المغناطيس = أكبر جاما صافية موجبة (كول ناقص بوت) ضمن 1% من السعر.
+تنبيه: عقود البوت المفتوحة لليوم نفسه في ياهو ناقصة كثير مقارنة بالقناة، فما نطلع منه مغناطيس
+(المغناطيس في الصفحة من القناة).
 """
 import json
 import os
@@ -62,9 +63,6 @@ def build(rows, exp, price, now):
     near = sorted(sorted(table.values(), key=lambda x: abs(x["k"] - price))[:SPAN], key=lambda x: -x["k"])
     if not near or not any(x["c"] or x["p"] for x in near):
         raise ValueError("ما فيه عقود مفتوحة كافية")
-    close = [x for x in near if abs(x["k"] - price) <= price * 0.01]
-    positive = [x for x in close if x["c"] + x["p"] > 0]
-    magnet = max(positive, key=lambda x: x["c"] + x["p"])["k"] if positive else None
     busy = max(near, key=lambda x: max(x["cv"], x["pv"]))
     interest = None
     if max(busy["cv"], busy["pv"]) > 0:
@@ -72,7 +70,7 @@ def build(rows, exp, price, now):
     for x in near:
         x["c"], x["p"] = round(x["c"]), round(x["p"])
     return {"generated": int(now.timestamp()), "exp": str(exp), "price": round(price, 2),
-            "magnet": magnet, "interest": interest, "rows": near}
+            "interest": interest, "rows": near}
 
 
 def compare(data):
@@ -97,8 +95,7 @@ def main():
     data = build(rows, exp, price, now)
     with open(os.path.join(OUT, "gex_ladder.json"), "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
-    print("ladder", data["exp"], "price", data["price"], "magnet", data["magnet"],
-          "interest", data["interest"] and data["interest"]["k"], "rows", len(data["rows"]))
+    print("ladder", data["exp"], "price", data["price"], "interest", data["interest"] and data["interest"]["k"], "rows", len(data["rows"]))
     compare(data)
 
 

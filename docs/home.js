@@ -82,6 +82,8 @@
   }
 
   function gamma(g) {
+    magnet = netMagnet(g);
+    if (ladder) drawLadder();
     if (!g || g.empty) return empty($("gm"), "ما وصلت جاما للحين.");
     var b = el("div", "box");
     row(b, "جدار الكول", num(g.call_wall), "up");
@@ -91,7 +93,18 @@
     $("gm").replaceChildren(b);
   }
 
-  var ladder = null, count = 20;
+  var ladder = null, count = 20, magnet = null;
+  /* المغناطيس من أعلى خمسة في القناة: أكبر صافي موجب (كول ناقص بوت) */
+  function netMagnet(g) {
+    if (!g || g.empty) return null;
+    var net = {};
+    (g.top_c || []).concat(g.top_p || []).forEach(function (x) { net[x[0]] = (net[x[0]] || 0) + x[1]; });
+    var best = null;
+    Object.keys(net).forEach(function (k) {
+      if (net[k] > 0 && Math.abs(k - g.price) <= g.price * 0.01 && (best === null || net[k] > net[best])) best = k;
+    });
+    return best === null ? null : Number(best);
+  }
   function short(v) {
     var a = Math.abs(v);
     return (v < 0 ? "−" : "+") + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : Math.round(a / 1e6) + "M");
@@ -112,7 +125,7 @@
     function priceLine() { out.push(el("div", "px", "SPX " + num(d.price))); placed = true; }
     rows.forEach(function (r) {
       if (!placed && r.k < d.price) priceLine();
-      var line = el("div", "lv" + (r.k === d.magnet ? " magnet" : "") + (d.interest && r.k === d.interest.k ? " busy" : ""));
+      var line = el("div", "lv" + (r.k === magnet ? " magnet" : "") + (d.interest && r.k === d.interest.k ? " busy" : ""));
       line.append(half("put", r.p, top), half("call", r.c, top), el("span", "k", String(r.k)));
       out.push(line);
     });
@@ -121,10 +134,10 @@
 
     var box = el("div", "box");
     function away(k) { var x = Math.round(k - d.price); return x === 0 ? "عند السعر" : (x > 0 ? "فوق" : "تحت") + " السعر " + Math.abs(x) + " نقطة"; }
-    if (d.magnet) row(box, "🧲 المغناطيس " + d.magnet, away(d.magnet), "flat");
+    if (magnet) row(box, "🧲 المغناطيس (من القناة) " + magnet, away(magnet), "flat");
     if (d.interest) row(box, "🔥 الاهتمام " + d.interest.side + " " + d.interest.k, away(d.interest.k), "flat");
     $("gxTop").replaceChildren(box);
-    $("gxNote").textContent = "انتهاء " + d.exp + " · تحديث " + when(d.generated) + " · حساب تقديري من ياهو، قراءة للمستويات وليست إشارة دخول";
+    $("gxNote").textContent = "انتهاء " + d.exp + " · تحديث " + when(d.generated) + " · ⚠️ تجريبي من ياهو: أعمدة البوت (الأحمر) ناقصة كثير، لا تعتمد عليها";
   }
 
   function get(name) {
