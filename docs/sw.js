@@ -1,5 +1,5 @@
 /* خدمة PWA: الهيكل من الكاش أولاً مع تحديث بالخلفية، والبيانات من الشبكة أولاً (وآخر نسخة عند انقطاع الاتصال). */
-var V = "spx-dash-v26";
+var V = "spx-dash-v27";
 var SHELL = ["./", "index.html", "home.html", "home.js", "style.css", "app.js", "lib.js", "gamma.js", "gmap.js", "trade.js", "brain.js", "opening.js", "ladder.js", "config.js", "manifest.webmanifest",
   "vendor/lightweight-charts.standalone.production.js", "icons/icon-192.png"];
 self.addEventListener("install", function (e) {

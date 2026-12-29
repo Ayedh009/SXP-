@@ -26,6 +26,17 @@ nav{position:fixed;inset:auto 0 0 0;display:grid;grid-template-columns:repeat(4,
 nav button,nav a{background:none;border:0;color:var(--mute);font:inherit;font-size:.75rem;text-align:center;text-decoration:none;line-height:1.6}
 nav .on{color:var(--text);font-weight:700}
 section{display:none}section.on{display:block}
+.chips{display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:.85rem}
+.chips button{background:none;border:1px solid var(--line);border-radius:999px;color:var(--text);padding:4px 12px;font:inherit}
+.chips button.on{background:var(--amber);border-color:var(--amber);color:#111}
+.ladder{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 4px;margin-bottom:6px;font:12px ui-monospace,Menlo,monospace}
+.lv{display:grid;grid-template-columns:1fr 1fr 46px;align-items:center;height:22px;border:1px solid transparent;border-radius:6px}
+.lv.magnet{border-color:var(--amber)}.lv.magnet .k{color:var(--amber);font-weight:700}
+.lv.busy{background:rgba(245,158,11,.14)}
+.half{display:flex;align-items:center;gap:4px;min-width:0}.half.put{justify-content:flex-end;border-right:1px solid var(--mute);padding-right:2px}.half.call{padding-left:2px}
+.bar{height:12px;border-radius:3px;flex:none}.put .bar{background:var(--red)}.call .bar{background:var(--green)}
+.k{text-align:right}
+.px{display:flex;align-items:center;gap:6px;color:#60a5fa;font-weight:700}.px:before{content:"";flex:1;border-top:2px dashed #3b82f6}
 </style>
 </head>
 <body>
@@ -37,7 +48,16 @@ section{display:none}section.on{display:block}
   <h2>🌙 قبل السوق</h2><div id="pre"></div>
   <h2>📅 الأخبار القادمة</h2><div id="news"></div>
 </section>
-<section id="gamma"><h2>🧲 الجاما</h2><div id="gm"></div></section>
+<section id="gamma">
+  <h2>🧲 الجاما</h2>
+  <div id="gxTop"></div>
+  <div class="chips" id="gxCount"><span class="mute">عدد المستويات</span>
+    <button type="button" data-n="10">10</button><button type="button" data-n="20" class="on">20</button>
+    <button type="button" data-n="30">30</button><button type="button" data-n="50">50</button></div>
+  <div class="ladder" id="gx" dir="ltr"></div>
+  <small id="gxNote"></small>
+  <h2>🧱 الجدران (من القناة)</h2><div id="gm"></div>
+</section>
 <section id="log"><h2>📜 سجل رصد ما قبل الجلسة</h2><div id="rows"></div></section>
 
 <nav>

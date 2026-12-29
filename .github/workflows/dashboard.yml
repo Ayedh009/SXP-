@@ -17,6 +17,7 @@ on:
       - stats/opening_backtest.json
       - tools/gamma_to_dashboard.py
       - tools/export_dashboard.py
+      - tools/gex_ladder.py
       - bots/waves.py
       - bots/waves_plan.py
       - bots/waves_rules.py
@@ -56,6 +57,10 @@ jobs:
 
       - name: الجاما (من آخر رسالة أرسلتها للبوت)
         run: python tools/gamma_to_dashboard.py
+
+      - name: سلم الجاما (كل السترايكات من ياهو)
+        continue-on-error: true
+        run: python tools/gex_ladder.py
 
       - name: مكتبة الشارت (نسخة ثابتة محلية)
         run: |

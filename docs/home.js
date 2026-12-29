@@ -86,10 +86,45 @@
     var b = el("div", "box");
     row(b, "جدار الكول", num(g.call_wall), "up");
     row(b, "جدار البوت", num(g.put_wall), "dn");
-    row(b, "المغناطيس", num(g.magnet), "flat");
     row(b, "صفر الجاما", num(g.zg));
     if (g.updated) b.appendChild(el("small", "", "وقت البيانات: " + when(g.updated)));
     $("gm").replaceChildren(b);
+  }
+
+  var ladder = null, count = 20;
+  function short(v) {
+    var a = Math.abs(v);
+    return (v < 0 ? "−" : "+") + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : Math.round(a / 1e6) + "M");
+  }
+  function half(cls, value, top) {
+    var h = el("div", "half " + cls), bar = el("div", "bar"), label = el("span", "", short(value));
+    bar.style.width = Math.round(Math.abs(value) / top * 62) + "%";
+    if (cls === "put") h.append(label, bar); else h.append(bar, label);
+    return h;
+  }
+  function drawLadder() {
+    var d = ladder;
+    if (!d) { empty($("gx"), "سلم الجاما ما وصل للحين."); $("gxTop").replaceChildren(); return; }
+    var rows = d.rows.slice().sort(function (a, b) { return Math.abs(a.k - d.price) - Math.abs(b.k - d.price); })
+      .slice(0, count).sort(function (a, b) { return b.k - a.k; });
+    var top = Math.max.apply(null, rows.map(function (r) { return Math.max(r.c, -r.p); })) || 1;
+    var out = [], placed = false;
+    function priceLine() { out.push(el("div", "px", "SPX " + num(d.price))); placed = true; }
+    rows.forEach(function (r) {
+      if (!placed && r.k < d.price) priceLine();
+      var line = el("div", "lv" + (r.k === d.magnet ? " magnet" : "") + (d.interest && r.k === d.interest.k ? " busy" : ""));
+      line.append(half("put", r.p, top), half("call", r.c, top), el("span", "k", String(r.k)));
+      out.push(line);
+    });
+    if (!placed) priceLine();
+    $("gx").replaceChildren.apply($("gx"), out);
+
+    var box = el("div", "box");
+    function away(k) { var x = Math.round(k - d.price); return x === 0 ? "عند السعر" : (x > 0 ? "فوق" : "تحت") + " السعر " + Math.abs(x) + " نقطة"; }
+    if (d.magnet) row(box, "🧲 المغناطيس " + d.magnet, away(d.magnet), "flat");
+    if (d.interest) row(box, "🔥 الاهتمام " + d.interest.side + " " + d.interest.k, away(d.interest.k), "flat");
+    $("gxTop").replaceChildren(box);
+    $("gxNote").textContent = "انتهاء " + d.exp + " · تحديث " + when(d.generated) + " · حساب تقديري من ياهو، قراءة للمستويات وليست إشارة دخول";
   }
 
   function get(name) {
@@ -99,6 +134,7 @@
     market();
     get("home.json").then(home).catch(function () { empty($("pre"), "تعذر تحميل البيانات، حاول بعد دقيقة."); });
     get("gamma.json").then(gamma).catch(function () { gamma(null); });
+    get("gex_ladder.json").then(function (d) { ladder = d; drawLadder(); }).catch(function () { ladder = null; drawLadder(); });
   }
 
   document.querySelectorAll("nav button").forEach(function (btn) {
@@ -106,6 +142,14 @@
       document.querySelectorAll("nav button, section").forEach(function (x) { x.classList.remove("on"); });
       btn.classList.add("on");
       $(btn.dataset.v).classList.add("on");
+    });
+  });
+  document.querySelectorAll("#gxCount button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll("#gxCount button").forEach(function (x) { x.classList.remove("on"); });
+      btn.classList.add("on");
+      count = Number(btn.dataset.n);
+      drawLadder();
     });
   });
   load();
