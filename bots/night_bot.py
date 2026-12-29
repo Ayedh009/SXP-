@@ -248,6 +248,9 @@ def handle(state, message):
     if help_text.is_command(text):
         s.tg_send(help_text.TEXT, chat)
         return
+    if miniapp.is_command(text):
+        s.tg_send("📊 لوحة السوق", chat, markup=miniapp.markup(chat))
+        return
     if futures.is_command(text):
         s.tg_send(futures.answer(api), chat)
         return

@@ -8,6 +8,12 @@ URL = os.getenv("MINIAPP_URL", "https://ayedh009.github.io/SXP-/home.html")
 # رابط التطبيق من BotFather، يفتح اللوحة داخل تلقرام حتى في القروب
 GROUP_URL = os.getenv("MINIAPP_GROUP_URL", "https://t.me/Aedhtradingbot/Spx")
 LABEL = "📱 افتح اللوحة"
+COMMANDS = ("اللوحة", "اللوحه", "لوحة", "لوحه")
+
+
+def is_command(text):
+    """كلمة «اللوحة» ترسل الزر في الخاص أو القروب."""
+    return (text or "").strip() in COMMANDS
 
 
 def markup(chat):
