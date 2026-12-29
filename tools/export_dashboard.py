@@ -387,6 +387,18 @@ def next_news(now):
                 for e in (high[:1] + [e for e in ahead if e not in high[:1]][:2])]
     except Exception as e:
         print("news skipped:", type(e).__name__, e)
+        return last_news(now)
+
+
+def last_news(now):
+    """المصدر يرفض أحياناً (429)، فنرجع لآخر أخبار منشورة في اللوحة."""
+    try:
+        import miniapp
+        import requests
+        url = miniapp.URL.rsplit("/", 1)[0] + "/data/home.json"
+        old = requests.get(url, timeout=15).json()["news"]
+        return [n for n in old if n["t"] >= now.timestamp()] or None
+    except Exception:
         return None
 
 
