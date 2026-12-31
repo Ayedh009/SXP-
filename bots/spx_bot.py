@@ -56,6 +56,7 @@ import help_text
 import opening
 import orderflow
 import bigopt
+import ziad
 import gex
 import sweep
 import hero
@@ -219,7 +220,7 @@ class Yahoo:
 
 
 # ───────────────────────── تيليجرام ─────────────────────────
-def tg_send(text, chat=None, reply_to=None, markup=None):
+def tg_send(text, chat=None, reply_to=None, markup=None, tag=None):
     """chat=None: إرسال لكل المعرّفات في TELEGRAM_CHAT_ID. أو معرّف واحد محدد."""
     targets = [str(chat)] if chat else TG_CHATS
     sent_id = None
@@ -232,7 +233,7 @@ def tg_send(text, chat=None, reply_to=None, markup=None):
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                data={"chat_id": cid, "text": clock.stamped(f"{SYSTEM_TAG}\n{text}"),
+                data={"chat_id": cid, "text": clock.stamped(f"{tag or SYSTEM_TAG}\n{text}"),
                       "disable_web_page_preview": True, **extra},
                 timeout=15,
             )
@@ -243,6 +244,10 @@ def tg_send(text, chat=None, reply_to=None, markup=None):
         except Exception:
             log.exception("فشل إرسال رسالة تيليجرام إلى %s", cid)
     return sent_id
+
+
+def ziad_send(text, chat, reply_to=None):
+    return tg_send(text, chat, reply_to, tag=ziad.TAG)
 
 
 # ───────────────────────── أدوات حسابية ─────────────────────────
@@ -2108,6 +2113,11 @@ class Bot:
             except Exception as e:
                 log.exception("جدران الجاما")
                 self.alert_error("جدران الجاما", e)
+            try:       # استراتيجية زياد: لقروبها فقط
+                ziad.tick(self.api, ns, ziad_send)
+            except Exception as e:
+                log.exception("استراتيجية زياد")
+                self.alert_error("استراتيجية زياد", e)
             try:       # قروب الصفقات
                 trades_group.sync(self.trades, ns, tg_send)
             except Exception as e:
@@ -2243,6 +2253,15 @@ class Bot:
                     new_group = bigopt.register(m, TG_CHATS)
                     if new_group:
                         tg_send("✅ رسايل العقود الكبيرة بتوصل هنا فقط.", new_group)
+                        continue
+                    new_ziad = ziad.register(m, TG_CHATS)
+                    if new_ziad:
+                        ziad_send("✅ تم ربط القروب. إشارات زياد بتوصل هنا.\n\n" + ziad.HELP, new_ziad)
+                        continue
+                    if chat and chat == ziad.group():      # القروب هذا لأوامر زياد فقط
+                        reply = ziad.answer(text, m.get("message_id", 0))
+                        if reply:
+                            ziad_send(reply, chat)
                         continue
                     if chat not in TG_CHATS:
                         continue

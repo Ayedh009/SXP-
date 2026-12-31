@@ -31,6 +31,7 @@ import help_text
 import opening
 import orderflow
 import bigopt
+import ziad
 import sweep
 import liquidity
 import madaa
@@ -241,6 +242,15 @@ def handle(state, message):
     new_group = bigopt.register(message, s.TG_CHATS)
     if new_group:
         s.tg_send("✅ رسايل العقود الكبيرة بتوصل هنا فقط.", new_group)
+        return
+    new_ziad = ziad.register(message, s.TG_CHATS)
+    if new_ziad:
+        s.ziad_send("✅ تم ربط القروب. إشارات زياد بتوصل هنا وقت السوق.\n\n" + ziad.HELP, new_ziad)
+        return
+    if chat and chat == ziad.group():
+        reply = ziad.answer(text, message.get("message_id", 0))
+        if reply:
+            s.ziad_send(reply, chat)
         return
     if chat not in s.TG_CHATS or time.time() - message.get("date", 0) > 600:
         return
