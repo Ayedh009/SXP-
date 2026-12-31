@@ -68,3 +68,15 @@ def test_commands():
     assert ziad.answer("خطة").startswith("📋")
     assert ziad.answer("نصيحه", 3)
     assert ziad.answer("مرحبا") is None
+
+
+def test_vwap_cross_and_exit():
+    today = [ziad.bar(at(9, 30), 100, 101, 99, 100), ziad.bar(at(9, 35), 100, 100, 96, 97),
+             ziad.bar(at(9, 40), 97, 98, 95, 96), ziad.bar(at(9, 45), 96, 104, 96, 103)]
+    x = ziad.setup_e(today, today, {})
+    assert x and x["entry"] == 103 and x["stop"] < 103
+    assert ziad.setup_e(ziad.mirror(today), ziad.mirror(today), {}) is None
+    tr = dict(x, setup="E", side="CALL", hit1=False, opened=at(9, 50), last=at(9, 49))
+    back = today + [ziad.bar(at(9, 50), 103, 103, 97, 97.5)]
+    msgs, done = ziad.follow(tr, [], None, back, {})
+    assert done and tr["event"] == "cross" and tr["points"] == -5.5

@@ -1,8 +1,9 @@
-"""استراتيجية زياد: الإعدادات A و B و C من كورس Day Trading Mastery على SPX (تحت التجربة).
+"""استراتيجية زياد: الإعدادات A و B و C و E من كورس Day Trading Mastery على SPX (تحت التجربة).
 
   A : ارتداد مع الترند لمنطقة فيبو 38.2-61.8% عند EMA20 أو VWAP، والزناد شمعة دقيقتين (9:45-11:30 نيويورك)
   B : اختراق نطاق أول 15 دقيقة بإغلاق 5د وفوليوم فوق المعتاد (9:45-11:00)
   C : اختراق كاذب لقمة/قاع أمس أو الأسبوع الماضي ثم رجوع (9:35-15:30)
+  E : (تجربة) قطع خط VWAP بإغلاق 5د، والخروج بإغلاق عكسي (9:45-15:30، أقصاها 4 باليوم)
 
 البيع (PUT) هو نفس منطق الشراء على شموع معكوسة (mirror) فالقواعد متطابقة.
 ما يرسل إلا لقروب «استراتيجية زياد». الفوليوم من SPY، والنقاط على SPX مو سعر العقد.
@@ -26,8 +27,11 @@ MAX_LOSSES = 2            # خسارتين في نفس الإعداد = نوقف
 A_HOURS = (dtime(9, 45), dtime(11, 30))
 B_HOURS = (dtime(9, 45), dtime(11, 0))
 C_HOURS = (dtime(9, 35), dtime(15, 30))
+E_HOURS = (dtime(9, 45), dtime(15, 30))
+E_MAX = 4                 # أقصى إشارات E باليوم
+E_STOP_ATR = 2.0          # وقف الطوارئ
 EOD = dtime(15, 55)
-NAMES = {"A": "ارتداد مع الترند", "B": "اختراق الافتتاح", "C": "اختراق كاذب"}
+NAMES = {"A": "ارتداد مع الترند", "B": "اختراق الافتتاح", "C": "اختراق كاذب", "E": "خط VWAP (تجربة)"}
 _lock = threading.Lock()
 
 
@@ -227,13 +231,38 @@ def setup_c(c5, today, vw, levels):
     return None
 
 
+def vwaps(today, vol):
+    return [vwap(today[:i + 1], vol) for i in range(len(today))]
+
+
+def setup_e(c5, today, vol):
+    """الشمعة قفلت فوق VWAP بعد ما كانت تحته. يتجاهل الخط المسطح اللي يقطعه السعر كثير."""
+    if len(today) < 4:
+        return None
+    line = vwaps(today, vol)
+    last, prev = today[-1], today[-2]
+    if last.c <= line[-1] or prev.c > line[-2]:
+        return None
+    a = atr(c5)
+    sides = [b.c > v for b, v in zip(today[-12:], line[-12:])]
+    crosses = sum(x != y for x, y in zip(sides, sides[1:]))
+    flat = len(line) > 6 and abs(line[-1] - line[-7]) < 0.25 * a
+    if a <= 0 or (flat and crosses >= 3):
+        return None
+    return {"entry": last.c, "stop": last.c - E_STOP_ATR * a, "t1": None, "t2": None}
+
+
 # ───────────── الرسائل ─────────────
 def entry_text(tr):
     put = tr["side"] == "PUT"
     lines = [f"{'🔴' if put else '🟢'} إشارة {tr['setup']} — {NAMES[tr['setup']]}: {'بوت (PUT)' if put else 'كول (CALL)'}"]
     if tr.get("name"):
         lines.append(f"📍 المستوى: {tr['name']} {tr['level']:,.1f}")
-    lines += [f"💵 الدخول {tr['entry']:,.1f}", f"🛑 الوقف {tr['stop']:,.1f}", f"🎯 TP1 {tr['t1']:,.1f}"]
+    lines += [f"💵 الدخول {tr['entry']:,.1f}", f"🛑 الوقف {tr['stop']:,.1f}"]
+    if tr["setup"] == "E":
+        lines.append(f"🚪 الخروج: إغلاق 5د {'فوق' if put else 'تحت'} خط VWAP، أو آخر اليوم")
+    else:
+        lines.append(f"🎯 TP1 {tr['t1']:,.1f}")
     if tr.get("t2"):
         lines.append(f"🎯 TP2 {tr['t2']:,.1f}")
     lines.append(f"⚖️ المخاطرة {abs(tr['entry'] - tr['stop']):.1f} نقطة")
@@ -241,7 +270,7 @@ def entry_text(tr):
     return "\n".join(lines)
 
 
-def follow(tr, bars, ema9=None, five=()):
+def follow(tr, bars, ema9=None, five=(), vol=None):
     """يطبق شموع الدقيقة بعد الدخول. يرجع (رسائل، انتهت؟)."""
     put = tr["side"] == "PUT"
     d = -1 if put else 1
@@ -266,6 +295,10 @@ def follow(tr, bars, ema9=None, five=()):
             if tr["hit1"]:
                 return finish("be", stop, "⚪ رجع لسعر الدخول بعد الهدف الأول")
             return finish("stop", stop, "🛑 ضرب الوقف — اخرج")
+        if tr["setup"] == "E":
+            if b.t.time() >= EOD:
+                return finish("eod", b.c, "🔔 قرب الإغلاق — اقفل الصفقة")
+            continue
         if not tr["hit1"] and (best - tr["t1"]) * d >= 0:
             tr["hit1"] = True
             if not tr.get("t2") and tr["setup"] != "B":
@@ -276,6 +309,10 @@ def follow(tr, bars, ema9=None, five=()):
             return finish("t2", tr["t2"], "🏁 وصل TP2 — اقفل الباقي")
         if b.t.time() >= EOD:
             return finish("eod", b.c, "🔔 قرب الإغلاق — اقفل الصفقة")
+    if tr["setup"] == "E" and five:
+        for b, line in zip(five, vwaps(list(five), vol or {})):
+            if b.t + timedelta(minutes=5) > tr["opened"] and (b.c - line) * d < 0:
+                return finish("cross", b.c, "↔️ قفل عكس خط VWAP — اخرج")
     if tr["setup"] == "B" and five and five[-1].t + timedelta(minutes=5) > tr["opened"]:
         if tr["hit1"] and ema9 is not None and (five[-1].c - ema9) * d < 0:
             return finish("trail", five[-1].c, "🏁 إغلاق 5د عكس EMA9 — اقفل الباقي")
@@ -317,7 +354,7 @@ def record(tr, path=None):
             w.writeheader()
         w.writerow({**tr, "date": f"{tr['opened']:%Y-%m-%d}", "time": f"{tr['opened']:%H:%M}",
                     "entry": round(tr["entry"], 2), "stop": round(tr["stop"], 2),
-                    "t1": round(tr["t1"], 2), "t2": round(tr["t2"], 2) if tr.get("t2") else ""})
+                    "t1": round(tr["t1"], 2) if tr.get("t1") else "", "t2": round(tr["t2"], 2) if tr.get("t2") else ""})
 
 
 def signals(state, now, c5, m1, vol, week):
@@ -359,13 +396,19 @@ def signals(state, now, c5, m1, vol, week):
         if C_HOURS[0] <= now.time() <= C_HOURS[1]:
             x = setup_c(hist, day, vw * d, levels)
             found.append(("C", x, f"C{side}{x['name']}{now.date()}" if x else ""))
+        if E_HOURS[0] <= now.time() <= E_HOURS[1]:
+            # الفوليوم بنفس وقت الشمعة، فيصلح للشموع المعكوسة
+            found.append(("E", setup_e(hist, day, vol), f"E{side}{today[-1].t.isoformat()}"))
         for setup, x, key in found:
             if not x or key in seen:
                 continue
             trades = state.get("trades", [])
             if any(t["setup"] == setup and not t.get("event") for t in trades):
                 continue                               # صفقة مفتوحة من نفس الإعداد
-            if sum(t["setup"] == setup and t.get("points", 0) < 0 for t in trades) >= MAX_LOSSES:
+            if setup == "E":
+                if sum(t["setup"] == "E" for t in trades) >= E_MAX:
+                    continue
+            elif sum(t["setup"] == setup and t.get("points", 0) < 0 for t in trades) >= MAX_LOSSES:
                 continue
             seen.append(key)
             for k in ("entry", "stop", "t1", "t2", "edge", "level"):
@@ -391,7 +434,7 @@ def step(state, now, c5, m1, vol, week, send):
         _dates(tr)
         if tr.get("event"):
             continue
-        msgs, done = follow(tr, bars, e9, five)
+        msgs, done = follow(tr, bars, e9, five, vol)
         for m in msgs:
             send(m, tr.get("mid"))
         if done:
@@ -458,7 +501,7 @@ PLAN = """📋 خطة اليوم (بتوقيتك)
 • عقود 0DTE ممكن تروح قيمتها كاملة"""
 
 CHECK = """✅ قبل الدخول
-1) هل هي من إعداداتك (A أو B أو C)؟
+1) هل هي من إعداداتك (A أو B أو C أو E)؟
 2) الفريم الأكبر معك؟
 3) السعر عند مستوى مخطط له؟
 4) شمعة الزناد أقفلت؟
@@ -494,7 +537,7 @@ def stats_text(path=None):
         return f"{name}: {len(pts)} صفقة | رابحة {wins:.0f}% | {sum(pts):+.1f} نقطة | {total_r:+.1f}R"
 
     return "\n".join(["📒 نتائج استراتيجية زياد (نقاط SPX)", line("الكل", rows)]
-                     + [line(f"{k} {NAMES[k]}", [r for r in rows if r["setup"] == k]) for k in "ABC"])
+                     + [line(f"{k} {NAMES[k]}", [r for r in rows if r["setup"] == k]) for k in "ABCE"])
 
 
 def answer(text, count=0):
